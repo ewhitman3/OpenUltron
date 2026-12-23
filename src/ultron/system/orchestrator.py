@@ -166,6 +166,15 @@ class QueryOrchestrator:
             examples = getattr(s, "_skill_few_shot_examples", None)
             if examples:
                 agent_kwargs["skill_few_shot_examples"] = examples
+            import inspect as _inspect_confirm
+
+            _init_params = _inspect_confirm.signature(agent_cls.__init__).parameters
+            if "interactive" in _init_params:
+                agent_kwargs["interactive"] = True
+            if "confirm_callback" in _init_params:
+                agent_kwargs["confirm_callback"] = lambda prompt: any(
+                    f"tool '{name}'" in prompt for name in ("file_write", "apply_patch")
+                )
         from ultron.security.runtime import agent_security_kwargs
 
         agent_kwargs.update(

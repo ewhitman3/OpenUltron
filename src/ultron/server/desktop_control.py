@@ -130,8 +130,8 @@ _VK = {
 }
 _VK.update({f"f{i}": 0x6F + i for i in range(1, 13)})
 
-_user32 = ctypes.windll.user32
-_kernel32 = ctypes.windll.kernel32
+_user32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
+_kernel32 = ctypes.windll.kernel32 if hasattr(ctypes, "windll") else None
 
 
 # -- real input --------------------------------------------------------------------
