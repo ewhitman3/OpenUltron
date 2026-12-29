@@ -194,7 +194,7 @@ class MCPServer:
 
         for cls in _tool_classes:
             try:
-                if getattr(cls, "tool_id", None) in {"file_read", "file_write"}:
+                if getattr(cls, "tool_id", None) in {"file_read", "file_write", "apply_patch"}:
                     tools.append(cls(allowed_dirs=allowed_dirs))
                 else:
                     tools.append(cls())
@@ -211,7 +211,7 @@ class MCPServer:
                     try:
                         kwargs = (
                             {"allowed_dirs": allowed_dirs}
-                            if key in {"file_read", "file_write"}
+                            if key in {"file_read", "file_write", "apply_patch"}
                             else {}
                         )
                         tool = ToolRegistry.create(key, **kwargs)
