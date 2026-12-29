@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
+from difflib import SequenceMatcher
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -49,15 +50,54 @@ def _insert_into_captured(existing: str, day_str: str, new_lines: list[str]) -> 
     return "\n".join(updated) + "\n"
 
 
+_FUZZY_MATCH_THRESHOLD = 0.7
+
+
+def _containment_ratio(a: str, b: str) -> float:
+    """How much of the SHORTER string's content is recognizable within the
+    other, via difflib's matching blocks. Unlike SequenceMatcher.ratio(),
+    this isn't diluted when one side has extra padding (STT noise, reworded
+    filler words) -- a short captured task fully present inside a longer,
+    reworded completion still scores high.
+    """
+    matcher = SequenceMatcher(None, a, b)
+    matched = sum(block.size for block in matcher.get_matching_blocks())
+    shorter = min(len(a), len(b)) or 1
+    return matched / shorter
+
+
 def _mark_existing_done(existing: str, summary: str) -> tuple[str, bool]:
+    """Mark the best-matching open task done.
+
+    Tries an exact substring match first (fast path, preserves prior
+    behavior); falls back to fuzzy similarity so re-phrased completions
+    (STT noise, reworded text) still find the task they're closing out.
+    """
     needle = summary.lower()
     if len(needle) < 6:
         return existing, False
     lines = existing.splitlines()
-    for i, line in enumerate(lines):
-        if re.match(r"^\s*-\s*\[\s\]\s+", line) and needle in line.lower():
-            lines[i] = re.sub(r"^(\s*-\s*)\[\s\]", r"\1[x]", line, count=1)
+    open_task_idxs = [
+        i for i, line in enumerate(lines) if re.match(r"^\s*-\s*\[\s\]\s+", line)
+    ]
+
+    for i in open_task_idxs:
+        if needle in lines[i].lower():
+            lines[i] = re.sub(r"^(\s*-\s*)\[\s\]", r"\1[x]", lines[i], count=1)
             return "\n".join(lines) + "\n", True
+
+    best_idx, best_ratio = None, _FUZZY_MATCH_THRESHOLD
+    for i in open_task_idxs:
+        task_text = _clean_line(lines[i]).lower()
+        ratio = _containment_ratio(needle, task_text)
+        if ratio > best_ratio:
+            best_idx, best_ratio = i, ratio
+    if best_idx is not None:
+        lines[best_idx] = re.sub(
+            r"^(\s*-\s*)\[\s\]", r"\1[x]", lines[best_idx], count=1
+        )
+        return "\n".join(lines) + "\n", True
+
     return existing, False
 
 
