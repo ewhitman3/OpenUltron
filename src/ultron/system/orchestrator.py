@@ -30,6 +30,7 @@ class QueryOrchestrator:
         system_prompt: Optional[str] = None,
         operator_id: Optional[str] = None,
         prior_messages: Optional[List[Message]] = None,
+        chat_persona_prompt: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Execute a query through the system and return a result dict."""
         s = self._system
@@ -82,8 +83,14 @@ class QueryOrchestrator:
                 prior_messages=prior_messages,
             )
 
+        generate_messages = messages
+        if chat_persona_prompt:
+            generate_messages = [
+                Message(role=Role.SYSTEM, content=chat_persona_prompt),
+                *messages,
+            ]
         result = s.engine.generate(
-            messages,
+            generate_messages,
             model=s.model,
             temperature=temperature,
             max_tokens=max_tokens,

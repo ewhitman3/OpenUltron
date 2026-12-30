@@ -205,3 +205,38 @@ class TestRunAgentPersonaWiring:
         seen = self._run("", "configured prompt")
         assert seen["system_prompt"] == ""
         assert seen["prompt_builder"] is None
+
+
+class TestChatPersonaPrompt:
+    def test_chat_persona_prompt_applied_on_plain_chat_path(self):
+        engine = _FakeEngine({"content": "a joke"})
+        system = _FakeSystem(engine=engine)
+        orchestrator = QueryOrchestrator(system)
+
+        orchestrator.ask(
+            "tell me a joke",
+            context=False,
+            agent="none",
+            chat_persona_prompt="You are Yoda.",
+        )
+
+        generate_call_messages = engine.calls[0]["messages"]
+        assert generate_call_messages[0].role == Role.SYSTEM
+        assert generate_call_messages[0].content == "You are Yoda."
+
+    def test_chat_persona_prompt_ignored_when_agent_routed(self):
+        system = _FakeSystem()
+        orchestrator = QueryOrchestrator(system)
+
+        with patch.object(
+            QueryOrchestrator, "_run_agent", return_value={"content": "ok"}
+        ) as mock_run_agent:
+            orchestrator.ask(
+                "remind me to call mom",
+                context=False,
+                agent="some_tool_agent",
+                chat_persona_prompt="You are Yoda.",
+            )
+
+        assert mock_run_agent.call_args.kwargs["system_prompt"] is None
+        assert "chat_persona_prompt" not in mock_run_agent.call_args.kwargs
