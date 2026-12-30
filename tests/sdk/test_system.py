@@ -43,13 +43,14 @@ class TestUltronSystem:
 
     def test_rate_limiter_is_after_all_preexisting_positional_fields(self):
         field_names = [field.name for field in fields(UltronSystem)]
-        assert field_names[-2:] == ["mcp_tools", "rate_limiter"]
+        assert field_names[-3:] == ["mcp_tools", "rate_limiter", "voice_character_store"]
 
-        legacy_values = [object() for _ in field_names[:-1]]
+        legacy_values = [object() for _ in field_names[:-2]]
         system = UltronSystem(*legacy_values)
 
         assert system.mcp_tools is legacy_values[-1]
         assert system.rate_limiter is None
+        assert system.voice_character_store is None
 
     def test_system_orchestrator_wires_direct_agent_security(self):
         from ultron.agents._stubs import AgentContext, AgentResult, BaseAgent
