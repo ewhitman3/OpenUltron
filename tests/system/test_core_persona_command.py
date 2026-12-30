@@ -173,7 +173,7 @@ def test_flavor_only_character_never_reaches_agent_for_conversational_message(tm
 
     system.ask.assert_called_once()
     kwargs = system.ask.call_args.kwargs
-    assert "agent" not in kwargs or kwargs["agent"] is None
+    assert kwargs.get("agent") == "none"
     assert kwargs["chat_persona_prompt"] == CHARACTER_PROMPTS["rocky"]
 
 
@@ -188,7 +188,7 @@ def test_flavor_only_character_never_reaches_agent_for_task_looking_message(tmp_
 
     system.ask.assert_called_once()
     kwargs = system.ask.call_args.kwargs
-    assert "agent" not in kwargs or kwargs["agent"] is None
+    assert kwargs.get("agent") == "none"
     assert kwargs["chat_persona_prompt"] == CHARACTER_PROMPTS["rocky"]
 
 
@@ -201,7 +201,7 @@ def test_yoda_also_never_reaches_agent(tmp_path):
 
     system.ask.assert_called_once()
     kwargs = system.ask.call_args.kwargs
-    assert "agent" not in kwargs or kwargs["agent"] is None
+    assert kwargs.get("agent") == "none"
     assert kwargs["chat_persona_prompt"] == CHARACTER_PROMPTS["yoda"]
 
 

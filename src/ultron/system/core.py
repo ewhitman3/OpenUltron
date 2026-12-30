@@ -309,9 +309,15 @@ class UltronSystem:
                 if active_character in FLAVOR_ONLY_CHARACTERS:
                     # rocky/yoda have no tool access at all -- always plain
                     # chat, regardless of agent_name or message content.
+                    # agent="none" is required here: ask()'s own fallback
+                    # (`use_agent = agent or s.agent_name`) would otherwise
+                    # silently route through the full-tool agent anyway
+                    # whenever agent_name is globally set, ignoring
+                    # chat_persona_prompt entirely.
                     result = _system.ask(
                         cm.content,
                         context=False,
+                        agent="none",
                         prior_messages=prior_msgs,
                         chat_persona_prompt=CHARACTER_PROMPTS[active_character],
                     )

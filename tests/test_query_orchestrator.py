@@ -240,3 +240,27 @@ class TestChatPersonaPrompt:
 
         assert mock_run_agent.call_args.kwargs["system_prompt"] is None
         assert "chat_persona_prompt" not in mock_run_agent.call_args.kwargs
+
+    def test_omitting_agent_override_silently_routes_to_agent_when_globally_set(
+        self,
+    ):
+        """Caused a real production regression: a caller that wants a
+        tool-free, character-flavored reply must pass agent="none"
+        explicitly. Without it, ask()'s own fallback
+        (`use_agent = agent or s.agent_name`) silently routes through the
+        full-tool agent whenever agent_name is set globally (the live
+        config's actual value), ignoring chat_persona_prompt entirely --
+        even though no `agent` override was requested by the caller."""
+        system = _FakeSystem(agent_name="orchestrator")
+        orchestrator = QueryOrchestrator(system)
+
+        with patch.object(
+            QueryOrchestrator, "_run_agent", return_value={"content": "ok"}
+        ) as mock_run_agent:
+            orchestrator.ask(
+                "remind me to call mom",
+                context=False,
+                chat_persona_prompt="You are Rocky.",
+            )
+
+        mock_run_agent.assert_called_once()
