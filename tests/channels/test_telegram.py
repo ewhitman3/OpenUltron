@@ -9,13 +9,16 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
+import soundfile as sf
 
 from tests.channels.channel_test_helpers import make_common_channel_tests
 from ultron.channels._stubs import ChannelStatus
 from ultron.channels.telegram import TelegramChannel
 from ultron.core.events import EventBus, EventType
 from ultron.core.registry import ChannelRegistry
+from ultron.speech.mac_persona_voice import MacUnreachableError
 
 
 @pytest.fixture(autouse=True)
@@ -269,6 +272,118 @@ class TestSend:
             # When channel is empty, conversation_id is the chat id, so it must
             # not also be used as a self-referential reply id.
             assert "reply_to_message_id" not in payload
+
+
+class TestSendVoice:
+    """Task 8: Mac-cloned-voice replies, with a disclosed, caption-safe fallback."""
+
+    def test_send_voice_uses_mac_persona_audio_when_character_active(
+        self, monkeypatch
+    ):
+        ch = TelegramChannel(bot_token="test-token")
+        ch._character_store.set("telegram", "1", "yoda")
+
+        fetch_calls = []
+        monkeypatch.setattr(
+            "ultron.channels.telegram.fetch_persona_audio",
+            lambda text, character_key, **kw: (
+                fetch_calls.append((text, character_key)) or (b"\x01\x02", 24000)
+            ),
+        )
+
+        written = {}
+        real_write = sf.write
+
+        def fake_write(f, data, samplerate, **kw):
+            written["data"] = data
+            written["samplerate"] = samplerate
+            return real_write(f, data, samplerate, **kw)
+
+        monkeypatch.setattr("soundfile.write", fake_write)
+
+        mock_response = MagicMock(status_code=200)
+        with patch("ultron.ultron_voice.synth") as mock_synth:
+            with patch("httpx.post", return_value=mock_response) as mock_post:
+                result = ch._send_voice("1", "hello there")
+
+        assert result is True
+        mock_synth.assert_not_called()
+        assert fetch_calls == [("hello there", "yoda")]
+        # The OGG payload was built from the Mac's (b"\x01\x02", 24000) PCM
+        # -- one 16-bit sample at 24000 Hz -- not a Kokoro/Ultron synth call.
+        assert written["samplerate"] == 24000
+        assert len(written["data"]) == 1
+        caption = mock_post.call_args[1]["data"]["caption"]
+        assert caption == "hello there"
+
+    def test_send_voice_falls_back_and_discloses_when_mac_unreachable(
+        self, monkeypatch
+    ):
+        ch = TelegramChannel(bot_token="test-token")
+        ch._character_store.set("telegram", "1", "yoda")
+
+        monkeypatch.setattr(
+            "ultron.channels.telegram.fetch_persona_audio",
+            lambda *a, **kw: (_ for _ in ()).throw(MacUnreachableError()),
+        )
+
+        fake_samples = np.zeros(100, dtype="float32")
+        mock_response = MagicMock(status_code=200)
+        with patch(
+            "ultron.ultron_voice.synth", return_value=(fake_samples, 24000)
+        ):
+            with patch("httpx.post", return_value=mock_response) as mock_post:
+                result = ch._send_voice("1", "hello there")
+
+        assert result is True
+        sent_caption = mock_post.call_args[1]["data"]["caption"]
+        assert "yoda" in sent_caption.lower() or "unreachable" in sent_caption.lower()
+
+    def test_send_voice_disclosure_survives_caption_length_limit(self, monkeypatch):
+        ch = TelegramChannel(bot_token="test-token")
+        ch._character_store.set("telegram", "1", "yoda")
+
+        monkeypatch.setattr(
+            "ultron.channels.telegram.fetch_persona_audio",
+            lambda *a, **kw: (_ for _ in ()).throw(MacUnreachableError()),
+        )
+
+        fake_samples = np.zeros(100, dtype="float32")
+        long_content = "x" * 1020  # already near Telegram's 1024-char caption cap
+        mock_response = MagicMock(status_code=200)
+        with patch(
+            "ultron.ultron_voice.synth", return_value=(fake_samples, 24000)
+        ):
+            with patch("httpx.post", return_value=mock_response) as mock_post:
+                result = ch._send_voice("1", long_content)
+
+        assert result is True
+        sent_caption = mock_post.call_args[1]["data"]["caption"]
+        assert len(sent_caption) <= 1024
+        # Not silently dropped: the disclosure survives the truncation.
+        assert "fallback" in sent_caption.lower() or "yoda" in sent_caption.lower()
+
+    def test_send_voice_with_no_active_character_is_unchanged(self, monkeypatch):
+        ch = TelegramChannel(bot_token="test-token")
+        # No character_store.set() call for this chat -- today's exact behavior.
+
+        fetch_calls = []
+        monkeypatch.setattr(
+            "ultron.channels.telegram.fetch_persona_audio",
+            lambda *a, **kw: fetch_calls.append((a, kw)) or (b"\x01\x02", 24000),
+        )
+
+        fake_samples = np.zeros(100, dtype="float32")
+        mock_response = MagicMock(status_code=200)
+        with patch(
+            "ultron.ultron_voice.synth", return_value=(fake_samples, 24000)
+        ) as mock_synth:
+            with patch("httpx.post", return_value=mock_response):
+                result = ch._send_voice("1", "hello there")
+
+        assert result is True
+        mock_synth.assert_called_once()
+        assert fetch_calls == []
 
 
 class TestStatus:

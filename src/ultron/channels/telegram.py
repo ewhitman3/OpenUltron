@@ -15,8 +15,10 @@ from ultron.channels._stubs import (
     ChannelMessage,
     ChannelStatus,
 )
+from ultron.channels.voice_character_store import VoiceCharacterStore
 from ultron.core.events import EventBus, EventType
 from ultron.core.registry import ChannelRegistry
+from ultron.speech.mac_persona_voice import MacUnreachableError, fetch_persona_audio
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,13 @@ class TelegramChannel(BaseChannel):
         Message parse mode (``Markdown``, ``HTML``, etc.).
     bus:
         Optional event bus for publishing channel events.
+    character_store:
+        Optional shared :class:`VoiceCharacterStore` used to look up the
+        active character for Mac-cloned-voice replies (Task 8). When
+        omitted, a private in-memory store is used (e.g. for standalone
+        construction in tests); ``UltronSystem.wire_channel`` overwrites
+        this with the single shared instance it constructs, so the
+        ``/persona`` command and voice replies always agree.
     """
 
     channel_id = "telegram"
@@ -46,11 +55,15 @@ class TelegramChannel(BaseChannel):
         allowed_chat_ids: str = "",
         parse_mode: str = "Markdown",
         bus: Optional[EventBus] = None,
+        character_store: Optional[VoiceCharacterStore] = None,
     ) -> None:
         self._token = bot_token or os.environ.get("TELEGRAM_BOT_TOKEN", "")
         self._allowed_chat_ids = allowed_chat_ids
         self._parse_mode = parse_mode
         self._bus = bus
+        self._character_store = character_store or VoiceCharacterStore(
+            db_path=":memory:"
+        )
         self._handlers: List[ChannelHandler] = []
         # Chats whose last message was a voice note: their next reply is spoken.
         self._voice_reply_chats: set[str] = set()
@@ -292,6 +305,15 @@ class TelegramChannel(BaseChannel):
 
         The text rides along as the caption (Telegram caps captions at 1024
         chars; longer replies get the full text as a follow-up message).
+
+        When a character is active for this chat, the reply is synthesized
+        by the Mac-hosted cloned voice first. If the Mac is unreachable, a
+        disclosure is prepended to *content* (never silently dropped, even
+        under the 1024-char caption cap -- see the truncation below) and
+        synthesis falls back to the existing Ultron/Kokoro path unchanged.
+        A real Mac-side error (``RuntimeError``, not unreachability) is not
+        a fallback case and is left to propagate to this method's own
+        exception handler below.
         """
         try:
             import io
@@ -301,22 +323,54 @@ class TelegramChannel(BaseChannel):
             import soundfile as sf
 
             from ultron import ultron_voice
-            from ultron.core.config import load_config
+            from ultron.core.config import JARVIS_MAC_BASE_URL, load_config
             from ultron.speech._tts_discovery import get_tts_backend
 
             spoken = re.sub(r"[*_#`>~]|\[(.*?)\]\(.*?\)", r"\1", content).strip()
-            try:  # Ultron's voice (online Edge voice + metallic effect)
-                samples, rate = ultron_voice.synth(spoken)
-            except Exception:  # offline: local Kokoro with the same effect
-                speech = load_config().speech
-                self._tts = self._tts or get_tts_backend(speech.tts_backend)
-                if self._tts is None:
-                    return False
-                wav = self._tts.synthesize(
-                    spoken, voice_id=speech.voice_id, speed=speech.voice_speed
-                )
-                samples, rate = sf.read(io.BytesIO(wav.audio), dtype="float32")
-                samples = ultron_voice.fx(samples, rate)
+
+            character_key = self._character_store.get("telegram", chat_id)
+            samples = rate = None
+            disclosure = ""
+            if character_key:
+                try:
+                    raw_pcm, rate = fetch_persona_audio(
+                        spoken, character_key, base_url=JARVIS_MAC_BASE_URL
+                    )
+                    samples, _ = sf.read(
+                        io.BytesIO(raw_pcm),
+                        samplerate=rate,
+                        channels=1,
+                        format="RAW",
+                        subtype="PCM_16",
+                        dtype="float32",
+                    )
+                except MacUnreachableError:
+                    disclosure = (
+                        "[Switched to backup voice -- couldn't reach "
+                        f"{character_key}'s voice]\n\n"
+                    )
+
+            if samples is None:
+                try:  # Ultron's voice (online Edge voice + metallic effect)
+                    samples, rate = ultron_voice.synth(spoken)
+                except Exception:  # offline: local Kokoro with the same effect
+                    speech = load_config().speech
+                    self._tts = self._tts or get_tts_backend(speech.tts_backend)
+                    if self._tts is None:
+                        return False
+                    wav = self._tts.synthesize(
+                        spoken, voice_id=speech.voice_id, speed=speech.voice_speed
+                    )
+                    samples, rate = sf.read(io.BytesIO(wav.audio), dtype="float32")
+                    samples = ultron_voice.fx(samples, rate)
+
+            if disclosure:
+                # Truncate the ORIGINAL content first so the disclosure
+                # itself is never the part that gets cut off by Telegram's
+                # 1024-char caption cap.
+                available = max(0, 1024 - len(disclosure))
+                content = disclosure + content[:available]
+
             # Telegram voice notes must be OGG/Opus.
             ogg = io.BytesIO()
             sf.write(ogg, samples, rate, format="OGG", subtype="OPUS")

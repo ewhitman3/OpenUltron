@@ -238,6 +238,12 @@ class UltronSystem:
                 db_path=str(get_config_dir() / "voice_characters.db")
             )
 
+        # Give the channel backend the SAME store instance (Task 8's
+        # Mac-voice wiring in TelegramChannel._send_voice reads it) rather
+        # than letting it default-construct its own, independent store.
+        if hasattr(channel_bridge, "_character_store"):
+            channel_bridge._character_store = self.voice_character_store
+
         _system = self  # capture for closure
 
         def _on_channel_message(cm) -> None:
