@@ -365,9 +365,11 @@ class UltronSystem:
                             + RILEY_FLAVOR_SUFFIX
                         )
                     elif active_character == "ultron":
-                        chat_persona_prompt = (
-                            CHARACTER_PROMPTS["ultron"] + "\n\n" + ULTRON_AGENT_TOOL_RULES
-                        )
+                        # No tool-rules text here -- this branch has no
+                        # tool access at all, so ULTRON_AGENT_TOOL_RULES
+                        # (which claims real tool access) would be
+                        # misleading, same risk this fix exists to avoid.
+                        chat_persona_prompt = CHARACTER_PROMPTS["ultron"]
                     result = _system.ask(
                         cm.content,
                         context=False,

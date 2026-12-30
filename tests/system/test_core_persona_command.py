@@ -318,6 +318,10 @@ def test_plain_chat_with_riley_active_gets_flavor_not_full_swap_when_agent_disab
 
 
 def test_ultron_active_with_agent_disabled_gets_chat_persona_prompt(tmp_path):
+    """No tool access exists in this branch, so Ultron must get only the
+    bare character prompt -- not ULTRON_AGENT_TOOL_RULES, which claims real
+    tool access that doesn't exist here (the same hallucinated-completion
+    risk this whole fix exists to prevent, just inverted)."""
     system = _make_system(tmp_path=tmp_path)
     mock_channel, handler, character_store = _wire(system, tmp_path)
     character_store.set("telegram", "1", "ultron")
@@ -325,6 +329,5 @@ def test_ultron_active_with_agent_disabled_gets_chat_persona_prompt(tmp_path):
     handler(_make_channel_message(content="what's a good breakfast?"))
 
     prompt = system.ask.call_args.kwargs["chat_persona_prompt"]
-    assert prompt is not None
-    assert "Ultron" in prompt
-    assert ULTRON_AGENT_TOOL_RULES in prompt
+    assert prompt == CHARACTER_PROMPTS["ultron"]
+    assert ULTRON_AGENT_TOOL_RULES not in prompt
