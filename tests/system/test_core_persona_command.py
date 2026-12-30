@@ -12,7 +12,11 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from ultron.channels._stubs import ChannelMessage
-from ultron.channels.character_prompts import CHARACTER_PROMPTS
+from ultron.channels.character_prompts import (
+    CHARACTER_PROMPTS,
+    RILEY_FLAVOR_SUFFIX,
+    ULTRON_AGENT_TOOL_RULES,
+)
 from ultron.channels.voice_character_store import VoiceCharacterStore
 from ultron.core.config import UltronConfig
 from ultron.core.events import EventBus
@@ -140,7 +144,165 @@ def test_plain_chat_with_active_character_gets_full_swap_prompt(tmp_path):
     assert system.ask.call_args.kwargs["chat_persona_prompt"] == CHARACTER_PROMPTS["yoda"]
 
 
-def test_plain_chat_with_riley_active_gets_flavor_not_full_swap(tmp_path):
+def test_plain_chat_with_no_active_character_is_unchanged(tmp_path):
+    """No /persona selection -> behavior must be byte-for-byte unchanged:
+    no chat_persona_prompt kwarg materializes with a non-None value, and no
+    system_prompt kwarg materializes at all when agent_name is unset."""
+    system = _make_system(tmp_path=tmp_path)
+    mock_channel, handler, _character_store = _wire(system, tmp_path)
+
+    handler(_make_channel_message(content="what's a good breakfast?"))
+
+    assert system.ask.call_args.kwargs.get("chat_persona_prompt") is None
+
+
+# ---------------------------------------------------------------------------
+# Group 1 -- rocky/yoda: no tool access at all, ever (Critical fix #1)
+# ---------------------------------------------------------------------------
+
+
+def test_flavor_only_character_never_reaches_agent_for_conversational_message(tmp_path):
+    """rocky/yoda must always route to plain chat, even when agent_name is
+    set (the live production config's actual value), proving the routing
+    decision is based solely on active_character, never on message content."""
+    system = _make_system(agent_name="orchestrator", tmp_path=tmp_path)
+    mock_channel, handler, character_store = _wire(system, tmp_path)
+    character_store.set("telegram", "1", "rocky")
+
+    handler(_make_channel_message(content="how's it going?"))
+
+    system.ask.assert_called_once()
+    kwargs = system.ask.call_args.kwargs
+    assert "agent" not in kwargs or kwargs["agent"] is None
+    assert kwargs["chat_persona_prompt"] == CHARACTER_PROMPTS["rocky"]
+
+
+def test_flavor_only_character_never_reaches_agent_for_task_looking_message(tmp_path):
+    """Same as above, but with a message that LOOKS like a task request --
+    proving the routing doesn't inspect message content at all."""
+    system = _make_system(agent_name="orchestrator", tmp_path=tmp_path)
+    mock_channel, handler, character_store = _wire(system, tmp_path)
+    character_store.set("telegram", "1", "rocky")
+
+    handler(_make_channel_message(content="remind me to call mom tomorrow"))
+
+    system.ask.assert_called_once()
+    kwargs = system.ask.call_args.kwargs
+    assert "agent" not in kwargs or kwargs["agent"] is None
+    assert kwargs["chat_persona_prompt"] == CHARACTER_PROMPTS["rocky"]
+
+
+def test_yoda_also_never_reaches_agent(tmp_path):
+    system = _make_system(agent_name="orchestrator", tmp_path=tmp_path)
+    mock_channel, handler, character_store = _wire(system, tmp_path)
+    character_store.set("telegram", "1", "yoda")
+
+    handler(_make_channel_message(content="remind me to call mom tomorrow"))
+
+    system.ask.assert_called_once()
+    kwargs = system.ask.call_args.kwargs
+    assert "agent" not in kwargs or kwargs["agent"] is None
+    assert kwargs["chat_persona_prompt"] == CHARACTER_PROMPTS["yoda"]
+
+
+def test_rocky_prompt_includes_no_tools_honesty_notice(tmp_path):
+    system = _make_system(agent_name="orchestrator", tmp_path=tmp_path)
+    mock_channel, handler, character_store = _wire(system, tmp_path)
+    character_store.set("telegram", "1", "rocky")
+
+    handler(_make_channel_message(content="log that I finished the report"))
+
+    prompt = system.ask.call_args.kwargs["chat_persona_prompt"]
+    assert "cannot perform real actions" in prompt
+
+
+# ---------------------------------------------------------------------------
+# Group 2 -- riley/ultron: full tool access, with a composed system prompt
+# ---------------------------------------------------------------------------
+
+
+def test_ultron_active_routes_through_agent_with_composed_system_prompt(tmp_path):
+    system = _make_system(agent_name="orchestrator", tmp_path=tmp_path)
+    mock_channel, handler, character_store = _wire(system, tmp_path)
+    character_store.set("telegram", "1", "ultron")
+
+    handler(_make_channel_message(content="log that I finished the report"))
+
+    system.ask.assert_called_once()
+    kwargs = system.ask.call_args.kwargs
+    assert kwargs.get("agent") == "orchestrator"
+    prompt = kwargs.get("system_prompt")
+    assert prompt is not None
+    assert "Ultron" in prompt
+    assert ULTRON_AGENT_TOOL_RULES in prompt
+    # Guard against the identity-contradiction bug this fix exists to
+    # prevent: config.toml's default_system_prompt literally says "not
+    # Ultron", and must never be concatenated verbatim into Ultron's prompt.
+    assert "not ultron" not in prompt.lower()
+
+
+def test_riley_active_routes_through_agent_with_flavor_suffix(tmp_path):
+    system = _make_system(agent_name="orchestrator", tmp_path=tmp_path)
+    mock_channel, handler, character_store = _wire(system, tmp_path)
+    character_store.set("telegram", "1", "riley")
+
+    handler(_make_channel_message(content="log that I finished the report"))
+
+    system.ask.assert_called_once()
+    kwargs = system.ask.call_args.kwargs
+    assert kwargs.get("agent") == "orchestrator"
+    prompt = kwargs.get("system_prompt")
+    assert prompt is not None
+    assert RILEY_FLAVOR_SUFFIX.strip() in prompt
+
+
+def test_no_active_character_with_agent_set_is_byte_for_byte_unchanged(tmp_path):
+    """The overwhelmingly common case (nobody has ever run /persona in this
+    chat, and the live production config's default_agent routes every
+    message through the agent) must be provably unchanged by this fix: the
+    agent call must carry system_prompt=None, exactly as it did before this
+    three-way split existed."""
+    system = _make_system(agent_name="orchestrator", tmp_path=tmp_path)
+    mock_channel, handler, _character_store = _wire(system, tmp_path)
+
+    handler(_make_channel_message(content="what's a good breakfast?"))
+
+    system.ask.assert_called_once()
+    kwargs = system.ask.call_args.kwargs
+    assert kwargs.get("agent") == "orchestrator"
+    assert kwargs.get("system_prompt") is None
+
+
+# ---------------------------------------------------------------------------
+# Tool/agent-routed turns must never receive a character's full-swap prompt
+# ---------------------------------------------------------------------------
+
+
+def test_tool_routed_message_never_gets_plain_chat_persona_prompt(tmp_path):
+    """A chat wired to always route through an agent (the closure's
+    agent_name branch -- the same branch TestWireChannelWithAgent in
+    test_serve_channel_wiring.py exercises) must never receive the active
+    character's prompt via chat_persona_prompt (plain-chat path), even when
+    one is active for this chat -- riley/ultron get it via system_prompt
+    instead (covered above), and rocky/yoda never reach this branch at all."""
+    system = _make_system(agent_name="simple", tmp_path=tmp_path)
+    mock_channel, handler, character_store = _wire(system, tmp_path)
+    character_store.set("telegram", "1", "ultron")
+
+    handler(_make_channel_message(content="remind me to call mom tomorrow"))
+
+    system.ask.assert_called_once()
+    assert system.ask.call_args.kwargs.get("chat_persona_prompt") is None
+
+
+# ---------------------------------------------------------------------------
+# agent_name globally disabled fallback branch (pre-existing coverage)
+# ---------------------------------------------------------------------------
+
+
+def test_plain_chat_with_riley_active_gets_flavor_not_full_swap_when_agent_disabled(
+    tmp_path,
+):
     system = _make_system(tmp_path=tmp_path)
     mock_channel, handler, character_store = _wire(system, tmp_path)
     character_store.set("telegram", "1", "riley")
@@ -155,32 +317,14 @@ def test_plain_chat_with_riley_active_gets_flavor_not_full_swap(tmp_path):
     assert prompt.startswith(system.config.agent.default_system_prompt)
 
 
-def test_plain_chat_with_no_active_character_is_unchanged(tmp_path):
-    """No /persona selection -> behavior must be byte-for-byte unchanged:
-    no chat_persona_prompt kwarg materializes with a non-None value."""
+def test_ultron_active_with_agent_disabled_gets_chat_persona_prompt(tmp_path):
     system = _make_system(tmp_path=tmp_path)
-    mock_channel, handler, _character_store = _wire(system, tmp_path)
+    mock_channel, handler, character_store = _wire(system, tmp_path)
+    character_store.set("telegram", "1", "ultron")
 
     handler(_make_channel_message(content="what's a good breakfast?"))
 
-    assert system.ask.call_args.kwargs.get("chat_persona_prompt") is None
-
-
-# ---------------------------------------------------------------------------
-# Tool/agent-routed turns must never receive a character's full-swap prompt
-# ---------------------------------------------------------------------------
-
-
-def test_tool_routed_message_never_gets_persona_prompt(tmp_path):
-    """A chat wired to always route through an agent (the closure's
-    agent_name branch -- the same branch TestWireChannelWithAgent in
-    test_serve_channel_wiring.py exercises) must never receive the active
-    character's full-swap prompt, even when one is active for this chat."""
-    system = _make_system(agent_name="simple", tmp_path=tmp_path)
-    mock_channel, handler, character_store = _wire(system, tmp_path)
-    character_store.set("telegram", "1", "yoda")
-
-    handler(_make_channel_message(content="remind me to call mom tomorrow"))
-
-    system.ask.assert_called_once()
-    assert system.ask.call_args.kwargs.get("chat_persona_prompt") is None
+    prompt = system.ask.call_args.kwargs["chat_persona_prompt"]
+    assert prompt is not None
+    assert "Ultron" in prompt
+    assert ULTRON_AGENT_TOOL_RULES in prompt

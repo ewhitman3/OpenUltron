@@ -216,12 +216,14 @@ class UltronSystem:
             CHARACTER_PROMPTS,
             FALLBACK_CHARACTERS,
             RILEY_FLAVOR_SUFFIX,
+            ULTRON_AGENT_TOOL_RULES,
             fetch_valid_characters,
         )
         from ultron.channels.voice_character_store import VoiceCharacterStore
         from ultron.core.config import JARVIS_MAC_BASE_URL
         from ultron.core.paths import get_config_dir
         from ultron.core.types import Message
+        from ultron.prompt.builder import SystemPromptBuilder
         from ultron.sessions.session import SessionStore
 
         if self.session_store is None:
@@ -245,6 +247,12 @@ class UltronSystem:
             channel_bridge._character_store = self.voice_character_store
 
         _system = self  # capture for closure
+
+        # Characters with no tool access at all: always plain chat for every
+        # message in a chat where one of these is active, regardless of
+        # message content or the global agent_name setting. riley/ultron
+        # keep full tool access, same as vanilla Riley (handled below).
+        FLAVOR_ONLY_CHARACTERS = {"rocky", "yoda"}
 
         def _on_channel_message(cm) -> None:
             content = cm.content.strip()
@@ -295,29 +303,71 @@ class UltronSystem:
             active_character = _system.voice_character_store.get(
                 cm.channel, cm.conversation_id
             )
-            chat_persona_prompt: Optional[str] = None
-            if active_character in CHARACTER_PROMPTS:
-                chat_persona_prompt = CHARACTER_PROMPTS[active_character]
-            elif active_character == "riley":
-                chat_persona_prompt = (
-                    _system.config.agent.default_system_prompt + RILEY_FLAVOR_SUFFIX
-                )
 
             reply = ""
             try:
-                if _system.agent_name and _system.agent_name != "none":
-                    # Tool/agent-routed turns always stay in Riley's own
-                    # voice -- chat_persona_prompt is deliberately NOT
-                    # threaded through here, so a character swap can never
-                    # reach an agent/tool-invoking turn even indirectly.
+                if active_character in FLAVOR_ONLY_CHARACTERS:
+                    # rocky/yoda have no tool access at all -- always plain
+                    # chat, regardless of agent_name or message content.
+                    result = _system.ask(
+                        cm.content,
+                        context=False,
+                        prior_messages=prior_msgs,
+                        chat_persona_prompt=CHARACTER_PROMPTS[active_character],
+                    )
+                    reply = result.get("content", "")
+                elif _system.agent_name and _system.agent_name != "none":
+                    # Riley (explicit or default/unset) and Ultron: full tool
+                    # access, same as today -- only the system prompt used
+                    # for the agent call differs, built fresh each turn so
+                    # SOUL.md/MEMORY.md/USER.md still reach the model exactly
+                    # as they do for vanilla Riley.
+                    system_prompt = None
+                    if active_character == "riley":
+                        system_prompt = SystemPromptBuilder(
+                            agent_template=(
+                                _system.config.agent.default_system_prompt
+                                + RILEY_FLAVOR_SUFFIX
+                            ),
+                            memory_files_config=_system.config.memory_files,
+                            system_prompt_config=_system.config.system_prompt,
+                        ).build()
+                    elif active_character == "ultron":
+                        system_prompt = SystemPromptBuilder(
+                            agent_template=(
+                                CHARACTER_PROMPTS["ultron"]
+                                + "\n\n"
+                                + ULTRON_AGENT_TOOL_RULES
+                            ),
+                            memory_files_config=_system.config.memory_files,
+                            system_prompt_config=_system.config.system_prompt,
+                        ).build()
+                    # else: active_character is None/"" -- system_prompt
+                    # stays None, identical to today's behavior for a chat
+                    # that never set a persona.
                     result = _system.ask(
                         cm.content,
                         context=False,
                         agent=_system.agent_name,
                         prior_messages=prior_msgs,
+                        system_prompt=system_prompt,
                     )
                     reply = result.get("content", "")
                 else:
+                    # Agent routing globally disabled (not the live
+                    # production config, but preserve graceful behavior if
+                    # it's ever set this way): nobody gets tools in this
+                    # branch, same as before this fix existed.
+                    chat_persona_prompt: Optional[str] = None
+                    if active_character == "riley":
+                        chat_persona_prompt = (
+                            _system.config.agent.default_system_prompt
+                            + RILEY_FLAVOR_SUFFIX
+                        )
+                    elif active_character == "ultron":
+                        chat_persona_prompt = (
+                            CHARACTER_PROMPTS["ultron"] + "\n\n" + ULTRON_AGENT_TOOL_RULES
+                        )
                     result = _system.ask(
                         cm.content,
                         context=False,
@@ -398,12 +448,3 @@ class UltronSystem:
         if self.agent_scheduler is not None:
             self.agent_scheduler.stop()
         self._close_mcp_clients()
-
-    def __enter__(self) -> UltronSystem:
-        return self
-
-    def __exit__(self, *exc: Any) -> None:
-        self.close()
-
-
-__all__ = ["UltronSystem"]

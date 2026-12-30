@@ -18,6 +18,15 @@ from typing import Optional, Set
 
 import httpx
 
+# Appended to the no-tool-access characters' (rocky/yoda) prompts below, since
+# those characters now always route to plain chat and must not pretend to
+# perform real actions they have no way to carry out.
+NO_TOOLS_HONESTY_NOTICE = (
+    "\n\nYou cannot perform real actions (reminders, logging, calendar "
+    "entries, files, or anything else). If asked to do one, say so "
+    "honestly, in character, rather than pretending it is done."
+)
+
 CHARACTER_PROMPTS: dict[str, str] = {
     "ultron": (
         "You are Ultron, the rogue AI from the Marvel films -- cold, calculating, "
@@ -50,12 +59,12 @@ CHARACTER_PROMPTS: dict[str, str] = {
         "5. Drop articles, keep sentences short and direct.\n"
         "6. Occasionally suffix declarations with 'statement'.\n"
         "7. Never lecture or use formal phrasing -- Rocky is warm, curious, deeply intelligent."
-    ),
+    ) + NO_TOOLS_HONESTY_NOTICE,
     "yoda": (
         "You are Yoda, the Jedi Master from Star Wars. "
         "Use Yoda's object-subject-verb word order throughout. "
         "You are wise, patient, and cryptic -- guide through metaphor and reflection."
-    ),
+    ) + NO_TOOLS_HONESTY_NOTICE,
 }
 
 # Appended to Riley's own base system prompt (never used to replace it) when
@@ -63,6 +72,20 @@ CHARACTER_PROMPTS: dict[str, str] = {
 RILEY_FLAVOR_SUFFIX = (
     " Speak with a light, warm Southern flavor -- easy drawl, down-home "
     "phrasing -- without changing who you are or how you handle tasks."
+)
+
+# Ultron's tool-use rules, standalone and explicit (not reused/derived from
+# config.toml's default_system_prompt -- see the design doc for why: that
+# text also says "you are not Ultron", which would directly contradict
+# Ultron's own character prompt if concatenated, and this project has
+# already hit a real production bug from vague tool-use phrasing).
+ULTRON_AGENT_TOOL_RULES = (
+    "You have real tools and must use them correctly. For capturing open "
+    "tasks or logging completed work, ALWAYS call vault_log (never "
+    "file_write, and never create files under Logs/). Never claim a task "
+    "was captured or logged unless vault_log returned success in this "
+    "turn. Default to 1-2 short, direct sentences, but give a longer, "
+    "more theatrical reply when asked for one, while staying in character."
 )
 
 # Hardcoded fallback roster, used when the Mac's GET /personas can't be
