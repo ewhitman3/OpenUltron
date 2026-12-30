@@ -10,16 +10,16 @@ class MacUnreachableError(Exception):
 
 
 def fetch_persona_audio(
-    text: str, character_key: str, *, base_url: str, timeout: float = 10.0
+    text: str, character_key: str, *, base_url: str, timeout: float = 60.0
 ) -> tuple[bytes, int]:
     """Return ``(raw_pcm_bytes, sample_rate)`` for ``text`` in the given persona."""
     try:
         resp = httpx.post(
             f"{base_url}/speak/stream",
             json={"text": text, "persona": character_key},
-            timeout=timeout,
+            timeout=httpx.Timeout(timeout, connect=3.0),
         )
-    except (httpx.ConnectError, httpx.TimeoutException) as exc:
+    except httpx.TransportError as exc:
         raise MacUnreachableError(str(exc)) from exc
     if not resp.is_success:
         # A reachable Mac returning an error is a bug to surface, not a fallback case.

@@ -107,6 +107,24 @@ def test_known_persona_command_persists_and_confirms(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Shared VoiceCharacterStore wiring (Task 8)
+# ---------------------------------------------------------------------------
+
+
+def test_wire_channel_shares_voice_character_store_with_channel_backend(tmp_path):
+    """wire_channel() must inject its own voice_character_store into any
+    channel bridge exposing a _character_store attribute (Task 8's Mac-voice
+    wiring in TelegramChannel._send_voice), rather than leaving the bridge
+    with a separate, independently-constructed store instance."""
+    system = _make_system(tmp_path=tmp_path)
+    mock_channel = MagicMock()
+
+    system.wire_channel(mock_channel)
+
+    assert system.voice_character_store is mock_channel._character_store
+
+
+# ---------------------------------------------------------------------------
 # Plain chat with an active character
 # ---------------------------------------------------------------------------
 

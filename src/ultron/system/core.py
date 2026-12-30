@@ -248,8 +248,13 @@ class UltronSystem:
 
         def _on_channel_message(cm) -> None:
             content = cm.content.strip()
-            if content.lower().startswith("/persona"):
-                requested = content[len("/persona") :].strip().lower()
+            tokens = content.split()
+            # Match the first whitespace-separated token exactly (so
+            # "/personas" is never mistaken for this command), and strip a
+            # Telegram "@BotName" command suffix if present.
+            command = tokens[0].split("@", 1)[0].lower() if tokens else ""
+            if command == "/persona":
+                requested = tokens[1].strip().lower() if len(tokens) > 1 else ""
                 valid_characters = (
                     fetch_valid_characters(JARVIS_MAC_BASE_URL) or FALLBACK_CHARACTERS
                 )
