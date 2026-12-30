@@ -46,6 +46,9 @@ try:
 except ModuleNotFoundError:
     import tomli as tomllib  # type: ignore[no-redef]
 
+# Mac-hosted persona-voice service (Task 5 client). Callers pass this explicitly.
+JARVIS_MAC_BASE_URL = os.environ.get("JARVIS_MAC_BASE_URL", "http://jarvis-mac.local:8420")
+
 # ---------------------------------------------------------------------------
 # Hardware dataclasses
 # ---------------------------------------------------------------------------
