@@ -27,6 +27,28 @@ from ultron.tools._stubs import BaseTool
 
 logger = logging.getLogger(__name__)
 
+# Ollama's /api/chat has no tool_choice forcing -- whether a turn calls a
+# tool is entirely the model's own (non-deterministic) choice. Observed in
+# production: the identical "remind me to ..." request calling vault_log on
+# one sample and skipping it (while still claiming "Logged it: ...") on
+# another, at temperature 0.1. This regex flags requests where skipping a
+# tool call is suspicious, so the agent can give the model one corrective
+# retry instead of returning an unverified completion claim.
+_ACTION_INTENT_RE = re.compile(
+    r"\b(remind me|remember to|don't forget|log (?:that|this)|note that|"
+    r"add (?:a |this )?(?:task|reminder)|capture (?:that|this)|"
+    r"mark (?:this |it )?(?:as )?(?:done|complete|finished)|"
+    r"(?:i'm|i am) (?:done|finished) with)\b",
+    re.IGNORECASE,
+)
+
+_ACTION_RETRY_NUDGE = (
+    "You responded without calling any tool. If this request requires "
+    "capturing a task, logging work, or another real action, call the "
+    "appropriate tool now. Do not claim an action was taken unless you "
+    "call the tool for it."
+)
+
 
 def _protocol_marker_view(text: str) -> str:
     """Mask fenced THOUGHT/INPUT examples without changing character offsets."""
@@ -434,6 +456,7 @@ class OrchestratorAgent(ToolUsingAgent):
         turns = 0
         total_prompt_tokens = 0
         total_completion_tokens = 0
+        action_retry_used = False
 
         for _turn in range(self._max_turns):
             turns += 1
@@ -458,6 +481,19 @@ class OrchestratorAgent(ToolUsingAgent):
 
             # No tool calls -> check continuation, then final answer
             if not raw_tool_calls:
+                if (
+                    openai_tools
+                    and not action_retry_used
+                    and not all_tool_results
+                    and _ACTION_INTENT_RE.search(input)
+                ):
+                    action_retry_used = True
+                    messages.append(Message(role=Role.ASSISTANT, content=content))
+                    messages.append(
+                        Message(role=Role.USER, content=_ACTION_RETRY_NUDGE)
+                    )
+                    continue
+
                 content = self._check_continuation(result, messages)
                 content = self._strip_think_tags(content)
                 self._emit_turn_end(turns=turns, content_length=len(content))

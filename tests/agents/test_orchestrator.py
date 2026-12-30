@@ -232,6 +232,62 @@ class TestOrchestratorAgent:
         call_kwargs = engine.generate.call_args[1]
         assert "tools" not in call_kwargs
 
+    def test_action_request_with_no_tool_call_retries(self):
+        """An action-shaped request ("remind me to ...") answered with no
+        tool call gets one corrective retry instead of being trusted as-is."""
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        engine.generate.side_effect = [
+            {
+                "content": "Logged it: Buy milk tomorrow.",
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+                "model": "test-model",
+                "finish_reason": "stop",
+            },
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "name": "calculator",
+                        "arguments": '{"expression":"1+1"}',
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14},
+                "model": "test-model",
+                "finish_reason": "tool_calls",
+            },
+            {
+                "content": "Captured it.",
+                "usage": {"prompt_tokens": 20, "completion_tokens": 3, "total_tokens": 23},
+                "model": "test-model",
+                "finish_reason": "stop",
+            },
+        ]
+        agent = OrchestratorAgent(engine, "test-model", tools=[_CalculatorStub()])
+        result = agent.run("Remind me to buy milk tomorrow.")
+        assert result.content == "Captured it."
+        assert len(result.tool_results) == 1
+        assert engine.generate.call_count == 3
+
+    def test_plain_chat_with_no_tool_call_does_not_retry(self):
+        """A request with no action-intent phrasing is trusted on the first
+        toolless reply -- no retry, no extra latency."""
+        engine = _make_engine_no_tools("A good breakfast is oatmeal with fruit.")
+        agent = OrchestratorAgent(engine, "test-model", tools=[_CalculatorStub()])
+        result = agent.run("What's a good breakfast?")
+        assert result.content == "A good breakfast is oatmeal with fruit."
+        assert engine.generate.call_count == 1
+
+    def test_action_request_retry_gives_up_after_one_attempt(self):
+        """If the retry also produces no tool call, return that text rather
+        than retrying forever."""
+        engine = _make_engine_no_tools("Logged it: Buy milk tomorrow.")
+        agent = OrchestratorAgent(engine, "test-model", tools=[_CalculatorStub()])
+        result = agent.run("Remind me to buy milk tomorrow.")
+        assert result.content == "Logged it: Buy milk tomorrow."
+        assert engine.generate.call_count == 2
+
     def test_max_turns_exceeded(self):
         """When the engine keeps returning tool calls, stop after max_turns."""
         engine = MagicMock()
