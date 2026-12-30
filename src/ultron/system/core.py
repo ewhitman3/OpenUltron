@@ -448,3 +448,12 @@ class UltronSystem:
         if self.agent_scheduler is not None:
             self.agent_scheduler.stop()
         self._close_mcp_clients()
+
+    def __enter__(self) -> UltronSystem:
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+
+__all__ = ["UltronSystem"]
