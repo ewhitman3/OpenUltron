@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from ultron.agents.manager import AgentManager
     from ultron.agents.scheduler import AgentScheduler
     from ultron.channels._stubs import BaseChannel
+    from ultron.channels.voice_character_store import VoiceCharacterStore
     from ultron.learning._stubs import RouterPolicy
     from ultron.learning.learning_orchestrator import LearningOrchestrator
     from ultron.mcp.client import MCPClient
@@ -90,6 +91,11 @@ class UltronSystem:
     # older positional UltronSystem(...) calls retain their original meaning.
     mcp_tools: List[BaseTool] = field(default_factory=list)
     rate_limiter: Optional[Any] = None
+    # Shared per-chat active-character store for the /persona command
+    # (Task 7) and the Telegram wiring that also needs to read it (Task 8).
+    # Lazily constructed in wire_channel(); reach it via this attribute
+    # rather than constructing a second VoiceCharacterStore instance.
+    voice_character_store: Optional[VoiceCharacterStore] = None
 
     @property
     def security(self) -> SecurityContext:
@@ -147,6 +153,7 @@ class UltronSystem:
         system_prompt: Optional[str] = None,
         operator_id: Optional[str] = None,
         prior_messages: Optional[List[Message]] = None,
+        chat_persona_prompt: Optional[str] = None,
     ) -> Dict[str, Any]:
         return self._get_orchestrator().ask(
             query,
@@ -158,6 +165,7 @@ class UltronSystem:
             system_prompt=system_prompt,
             operator_id=operator_id,
             prior_messages=prior_messages,
+            chat_persona_prompt=chat_persona_prompt,
         )
 
     def _detect_agent_intent(self, query: str) -> Optional[str]:
@@ -204,6 +212,15 @@ class UltronSystem:
             A connected :class:`~openjarvis.channels._stubs.BaseChannel`
             instance whose ``on_message`` method accepts a callable.
         """
+        from ultron.channels.character_prompts import (
+            CHARACTER_PROMPTS,
+            FALLBACK_CHARACTERS,
+            RILEY_FLAVOR_SUFFIX,
+            fetch_valid_characters,
+        )
+        from ultron.channels.voice_character_store import VoiceCharacterStore
+        from ultron.core.config import JARVIS_MAC_BASE_URL
+        from ultron.core.paths import get_config_dir
         from ultron.core.types import Message
         from ultron.sessions.session import SessionStore
 
@@ -216,9 +233,39 @@ class UltronSystem:
                 consolidation_threshold=self.config.sessions.consolidation_threshold,
             )
 
+        if self.voice_character_store is None:
+            self.voice_character_store = VoiceCharacterStore(
+                db_path=str(get_config_dir() / "voice_characters.db")
+            )
+
         _system = self  # capture for closure
 
         def _on_channel_message(cm) -> None:
+            content = cm.content.strip()
+            if content.lower().startswith("/persona"):
+                requested = content[len("/persona") :].strip().lower()
+                valid_characters = (
+                    fetch_valid_characters(JARVIS_MAC_BASE_URL) or FALLBACK_CHARACTERS
+                )
+                if requested not in valid_characters:
+                    channel_bridge.send(
+                        cm.conversation_id,
+                        "Unknown persona '{}'. Valid options: {}.".format(
+                            requested, ", ".join(sorted(valid_characters))
+                        ),
+                        conversation_id=getattr(cm, "message_id", ""),
+                    )
+                else:
+                    _system.voice_character_store.set(
+                        cm.channel, cm.conversation_id, requested
+                    )
+                    channel_bridge.send(
+                        cm.conversation_id,
+                        f"Switched to {requested}.",
+                        conversation_id=getattr(cm, "message_id", ""),
+                    )
+                return
+
             session_key = f"{cm.channel}:{cm.conversation_id}"
             session = _system.session_store.get_or_create(
                 session_key,
@@ -234,9 +281,24 @@ class UltronSystem:
                     role = Role.USER
                 prior_msgs.append(Message(role=role, content=sm.content))
 
+            active_character = _system.voice_character_store.get(
+                cm.channel, cm.conversation_id
+            )
+            chat_persona_prompt: Optional[str] = None
+            if active_character in CHARACTER_PROMPTS:
+                chat_persona_prompt = CHARACTER_PROMPTS[active_character]
+            elif active_character == "riley":
+                chat_persona_prompt = (
+                    _system.config.agent.default_system_prompt + RILEY_FLAVOR_SUFFIX
+                )
+
             reply = ""
             try:
                 if _system.agent_name and _system.agent_name != "none":
+                    # Tool/agent-routed turns always stay in Riley's own
+                    # voice -- chat_persona_prompt is deliberately NOT
+                    # threaded through here, so a character swap can never
+                    # reach an agent/tool-invoking turn even indirectly.
                     result = _system.ask(
                         cm.content,
                         context=False,
@@ -249,6 +311,7 @@ class UltronSystem:
                         cm.content,
                         context=False,
                         prior_messages=prior_msgs,
+                        chat_persona_prompt=chat_persona_prompt,
                     )
                     reply = result.get("content", "")
             except Exception:
