@@ -41,8 +41,13 @@ _ACTION_INTENT_RE = re.compile(
     r"add (?:a |this )?(?:task|reminder)|capture (?:that|this)|"
     r"mark (?:this |it )?(?:as )?(?:done|complete|finished)|"
     r"(?:i'm|i am) (?:done|finished) with|"
-    r"schedule (?:a |an )?(?:meeting|call|appointment|event)|"
-    r"put .+ on (?:my |the )?calendar|"
+    # Bare "schedule" as a verb ("Schedule a dentist appointment at 3pm",
+    # "Schedule lunch with Sam at noon") -- not tied to a fixed noun list.
+    # Excluded when it's the object of a lookup ("what's on my schedule"),
+    # not an instruction to create something.
+    r"(?<!my )(?<!on )schedule\b|"
+    r"(?:put|add) .+ (?:on|to) (?:my |the )?calendar|"
+    r"book .+ (?:at|for)\b|"
     r"book (?:a |an )?(?:meeting|appointment|call)|"
     r"set up a meeting)\b",
     re.IGNORECASE,

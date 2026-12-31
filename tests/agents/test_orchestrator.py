@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ultron.agents._stubs import AgentContext
-from ultron.agents.orchestrator import OrchestratorAgent
+from ultron.agents.orchestrator import _ACTION_INTENT_RE, OrchestratorAgent
 from ultron.core.events import EventBus, EventType
 from ultron.core.types import Conversation, Message, Role, ToolResult
 from ultron.tools._stubs import BaseTool, ToolSpec
@@ -325,6 +325,53 @@ class TestOrchestratorAgent:
         result = agent.run("Schedule a meeting at 3pm.")
         assert "Meeting" in result.content
         assert engine.generate.call_count == 3
+
+    @pytest.mark.parametrize(
+        "phrasing",
+        [
+            "Schedule a dentist appointment at 3pm",
+            "Schedule lunch with Sam at noon",
+            "Add dentist to my calendar at 3pm",
+            "Book the dentist at 3pm",
+        ],
+    )
+    def test_action_intent_regex_matches_common_scheduling_phrasings(self, phrasing):
+        """Finding 2 regression guard: these phrasings previously fell
+        through the fixed-noun-list patterns entirely and got no retry
+        nudge when the model skipped the tool call."""
+        assert _ACTION_INTENT_RE.search(phrasing) is not None
+
+    @pytest.mark.parametrize(
+        "phrasing",
+        ["what's on my schedule", "what's on my calendar", "What's a good breakfast?"],
+    )
+    def test_action_intent_regex_does_not_match_lookups(self, phrasing):
+        """A lookup must never trigger the no-tool-call retry nudge -- it's
+        not an instruction to create or capture anything."""
+        assert _ACTION_INTENT_RE.search(phrasing) is None
+
+    @pytest.mark.parametrize(
+        "phrasing",
+        [
+            "Remind me to buy milk tomorrow.",
+            "Remember to call mom",
+            "Don't forget to pay rent",
+            "Log that I finished the report",
+            "Note that the meeting moved",
+            "Add a task to call the plumber",
+            "Capture that I fixed the bug",
+            "Mark this as done",
+            "I'm done with the report",
+            "Schedule a meeting at 3pm.",
+            "Put the dentist appointment on my calendar",
+            "Book a meeting with Sam",
+            "Set up a meeting with the team",
+        ],
+    )
+    def test_action_intent_regex_still_matches_existing_phrasings(self, phrasing):
+        """Regression guard for Task 6's original alternatives -- broadening
+        the scheduling alternatives must not narrow or break any of these."""
+        assert _ACTION_INTENT_RE.search(phrasing) is not None
 
     def test_max_turns_exceeded(self):
         """When the engine keeps returning tool calls, stop after max_turns."""
