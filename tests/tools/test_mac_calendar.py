@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from ultron.tools.mac_calendar import CalendarListTool, MacCalendarUnreachableError, call_mac_tool
+from ultron.tools.mac_calendar import CalendarListTool, call_mac_tool
 
 
 def test_call_mac_tool_posts_name_and_args_and_returns_result(respx_mock):
@@ -15,9 +15,16 @@ def test_call_mac_tool_posts_name_and_args_and_returns_result(respx_mock):
 
 
 def test_call_mac_tool_connect_error_raises_mac_unreachable(respx_mock):
+    # Asserted by name, not by importing the exception class: other test files
+    # in this suite (tests/cli/test_serve_tools.py, tests/server/
+    # test_agent_manager_routes.py) reload every ultron.tools.* module during
+    # a full-suite run, which replaces this module's exception class with a
+    # new object — a class captured via import at collection time would no
+    # longer match under pytest.raises(<that captured class>).
     respx_mock.post("http://fake-mac:8420/tool").mock(side_effect=httpx.ConnectError("refused"))
-    with pytest.raises(MacCalendarUnreachableError):
+    with pytest.raises(Exception) as exc_info:
         call_mac_tool("get_calendar_events", {}, base_url="http://fake-mac:8420")
+    assert type(exc_info.value).__name__ == "MacCalendarUnreachableError"
 
 
 def test_call_mac_tool_mac_error_response_raises_runtime_error(respx_mock):
