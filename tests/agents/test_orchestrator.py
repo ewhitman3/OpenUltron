@@ -334,7 +334,9 @@ class TestOrchestratorAgent:
                 "finish_reason": "stop",
             },
         ]
-        agent = OrchestratorAgent(engine, "test-model", tools=[_CalculatorStub()])
+        agent = OrchestratorAgent(
+            engine, "test-model", tools=[_CalculatorStub(), _CalendarCreateEchoStub()]
+        )
         result = agent.run("Schedule a meeting at 3pm.")
         assert "Meeting" in result.content
         assert engine.generate.call_count == 3
@@ -806,8 +808,9 @@ class TestMaybeDefuseUnverifiedClaim:
     tool call, the model sometimes still claims a confident completion
     ("Adjusted your calendar for 2 p.m. today") or answers a lookup from
     memory ("What's on my calendar tomorrow?" with tool_results: []) with
-    nothing ever having run. all_tool_results empty is a hard guarantee
-    nothing happened."""
+    nothing ever having succeeded. A tool call that ran and failed (e.g. a
+    file_read that returned "File not found") does not count as a check,
+    even though all_tool_results is non-empty."""
 
     def test_defuses_completion_claim_when_nothing_ran(self):
         result = _maybe_defuse_unverified_claim(
@@ -849,6 +852,38 @@ class TestMaybeDefuseUnverifiedClaim:
             "You have 3 events today.", "What's on my calendar for tomorrow?", tool_results
         )
         assert result == "You have 3 events today."
+
+    def test_defuses_lookup_when_the_only_tool_call_failed(self):
+        """Reproduces the live bug: a failed file_read does not count as a
+        successful check, even though all_tool_results is non-empty."""
+        tool_results = [
+            ToolResult(
+                tool_name="file_read",
+                content="File not found: /home/erik/vault/_Inbox/emails.txt",
+                success=False,
+            )
+        ]
+        result = _maybe_defuse_unverified_claim(
+            "There don't seem to be any important emails in your inbox right now.",
+            "Do I have any important emails?",
+            tool_results,
+        )
+        assert result == (
+            "I'm not certain -- I didn't actually check that this turn. "
+            "Could you ask again so I can look it up?"
+        )
+
+    def test_defuses_completion_claim_when_the_only_tool_call_failed(self):
+        tool_results = [
+            ToolResult(tool_name="calendar_create", content="Google API error", success=False)
+        ]
+        result = _maybe_defuse_unverified_claim(
+            "Scheduled it for 3pm.", "Remind me at 3pm to call Sam.", tool_results
+        )
+        assert result == (
+            "I didn't actually do that -- no tool ran this turn, so nothing "
+            "was saved or changed. Could you try again?"
+        )
 
     @pytest.mark.parametrize(
         "phrasing",

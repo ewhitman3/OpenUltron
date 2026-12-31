@@ -162,10 +162,11 @@ def _maybe_correct_calendar_date(
 # Live-session finding: on a turn where the model skipped the tool call
 # (even after the one corrective retry above), it sometimes still claims a
 # confident completion -- "Adjusted your calendar for 2 p.m. today" with no
-# tool ever called. ``all_tool_results`` only ever holds entries for tools
-# that actually executed this turn, so an empty list is a hard guarantee
-# nothing happened -- any "I did X" claim alongside it is categorically
-# false, not just suspicious.
+# tool ever called, or no tool ever succeeding (a failed file_read + a
+# confident "no important emails" claim was the original finding that
+# started this whole investigation). No successful tool result this turn
+# is a hard guarantee the claim is unverified -- categorically, not just
+# suspiciously.
 _COMPLETION_CLAIM_RE = re.compile(
     r"\b(scheduled|adjusted|logged (?:it|that|this)?|added it|"
     r"created (?:it|that|this)?|updated your calendar|"
@@ -189,10 +190,11 @@ def _maybe_defuse_unverified_claim(
     content: str, input: str, all_tool_results: list[ToolResult]
 ) -> str:
     """Replace a confident claim with an honest fallback when nothing
-    actually ran this turn to back it up -- either a lookup question
-    answered from memory instead of a fresh check, or a claimed
-    completion with no tool call behind it."""
-    if all_tool_results:
+    actually succeeded this turn to back it up -- either a lookup question
+    answered from memory instead of a fresh check, or a claimed completion
+    with no successful tool call behind it. A tool call that ran and
+    failed does not count -- the model still has no verified information."""
+    if any(tr.success for tr in all_tool_results):
         return content
     if _LOOKUP_INTENT_RE.search(input):
         return _NO_TOOL_RAN_LOOKUP_FALLBACK
