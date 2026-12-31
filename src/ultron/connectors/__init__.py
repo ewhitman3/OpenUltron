@@ -64,11 +64,6 @@ except ImportError:
     pass
 
 try:
-    import ultron.connectors.apple_calendar  # noqa: F401
-except ImportError:
-    pass
-
-try:
     import ultron.connectors.slack_connector  # noqa: F401
 except ImportError:
     pass

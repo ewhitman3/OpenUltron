@@ -46,7 +46,6 @@ _BUILTIN_TOOL_MODULES = (
     "digest_collect",
     "scan_chunks",
     "knowledge_sql",
-    "apple_calendar",
     "mac_calendar",
     "knowledge_search",
     "browser",

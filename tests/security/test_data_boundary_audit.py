@@ -51,8 +51,6 @@ EXPECTED_KNOWLEDGE_ENGINE_TOOLS = {"scan_chunks"}
 EXPECTED_LOCAL_ACCESS_TOOLS = {
     "file_write",
     "apply_patch",
-    "calendar_search",
-    "calendar_upcoming",
     "check_permission",
     "docker_shell_exec",
     "db_query",
@@ -94,6 +92,12 @@ EXPLICITLY_EXEMPT_TOOLS = {
     # Routes through the configured intelligence stack already audited via
     # provider/engine/model findings; classifying here would double-count.
     "llm",
+    # The network call stays on the LAN to the user's own Mac (a bridge to its
+    # Google Calendar client), not third-party/cloud egress, so classifying
+    # it as local-access or any external/connector bucket would misrepresent
+    # the destination.
+    "calendar_list",
+    "calendar_create",
 }
 
 CLASSIFIED_TOOLS = (

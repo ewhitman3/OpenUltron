@@ -232,8 +232,6 @@ WEATHER_TOOLS = {"get_weather"}
 MARKET_DATA_TOOLS = {"fx_macro_data"}
 CHANNEL_OUTBOUND_TOOLS = {"channel_send"}
 CONNECTOR_NETWORK_TOOLS = {
-    "calendar_create",
-    "calendar_list",
     "digest_collect",
     "execute_pending_actions",
 }
@@ -260,8 +258,6 @@ CLOUD_API_SURFACES = (
 OUTBOUND_TOOL_SURFACES = EXTERNAL_TOOL_SURFACES
 LOCAL_ACCESS_TOOLS = {
     "apply_patch",
-    "calendar_search",
-    "calendar_upcoming",
     "channel_list",
     "channel_status",
     "check_permission",
@@ -1074,10 +1070,6 @@ def _audit_tool_surfaces(config: Any, builder: _FindingBuilder) -> None:
     connector_tools = tools & CONNECTOR_NETWORK_TOOLS
     if connector_tools:
         paths = []
-        if "calendar_list" in connector_tools:
-            paths.append("start/end/query arguments -> Mac calendar bridge (Google Calendar)")
-        if "calendar_create" in connector_tools:
-            paths.append("title/start/end/description arguments -> Mac calendar bridge (Google Calendar)")
         if "digest_collect" in connector_tools:
             paths.append("authenticated sync requests -> configured connector services")
         if "execute_pending_actions" in connector_tools:
