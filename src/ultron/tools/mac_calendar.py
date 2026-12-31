@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import httpx
@@ -11,6 +12,17 @@ from ultron.core.config import JARVIS_MAC_BASE_URL
 from ultron.core.registry import ToolRegistry
 from ultron.core.types import ToolResult
 from ultron.tools._stubs import BaseTool, ToolSpec
+
+_TZ_SUFFIX_RE = re.compile(r"(Z|[+-]\d{2}:\d{2})$")
+
+
+def _as_bare_local(iso_str: str) -> str:
+    """Strip any trailing 'Z' or numeric UTC offset the model attached, so
+    the Mac always receives a bare local wall-clock string regardless of
+    what the model sent -- the Mac's own ``datetime.astimezone()`` call
+    already treats a naive datetime as the system's real local time (DST
+    included), which a model's own offset arithmetic keeps getting wrong."""
+    return _TZ_SUFFIX_RE.sub("", iso_str)
 
 
 class MacCalendarUnreachableError(Exception):
@@ -61,19 +73,21 @@ class CalendarListTool(BaseTool):
                     "start": {
                         "type": "string",
                         "description": (
-                            "ISO 8601 start of the range to list events in, "
-                            "written with the user's own local UTC offset "
-                            "(e.g. '2026-10-08T09:00:00-08:00'). Never "
-                            "convert it to UTC ('Z') yourself."
+                            "Local wall-clock start of the range to list "
+                            "events in, with NO timezone suffix -- no 'Z', "
+                            "no '+/-HH:MM' offset, just the date and time "
+                            "as you'd say it (e.g. '2026-10-08T09:00:00' "
+                            "for 9am). Do not attempt any UTC conversion."
                         ),
                     },
                     "end": {
                         "type": "string",
                         "description": (
-                            "ISO 8601 end of the range to list events in, "
-                            "written with the user's own local UTC offset "
-                            "(e.g. '2026-10-09T00:00:00-08:00'). Never "
-                            "convert it to UTC ('Z') yourself."
+                            "Local wall-clock end of the range to list "
+                            "events in, with NO timezone suffix -- no 'Z', "
+                            "no '+/-HH:MM' offset (e.g. "
+                            "'2026-10-09T00:00:00'). Do not attempt any "
+                            "UTC conversion."
                         ),
                     },
                     "query": {
@@ -91,8 +105,8 @@ class CalendarListTool(BaseTool):
             response = call_mac_tool(
                 "get_calendar_events",
                 {
-                    "start": params["start"],
-                    "end": params["end"],
+                    "start": _as_bare_local(params["start"]),
+                    "end": _as_bare_local(params["end"]),
                     "query": params.get("query", ""),
                 },
                 base_url=JARVIS_MAC_BASE_URL,
@@ -142,19 +156,20 @@ class CalendarCreateTool(BaseTool):
                     "start": {
                         "type": "string",
                         "description": (
-                            "ISO 8601 start time of the event, written with "
-                            "the user's own local UTC offset (e.g. "
-                            "'2026-10-08T09:00:00-08:00'). Never convert it "
-                            "to UTC ('Z') yourself."
+                            "Local wall-clock start time of the event, "
+                            "with NO timezone suffix -- no 'Z', no "
+                            "'+/-HH:MM' offset, just the date and time as "
+                            "you'd say it (e.g. '2026-10-08T09:00:00' for "
+                            "9am). Do not attempt any UTC conversion."
                         ),
                     },
                     "end": {
                         "type": "string",
                         "description": (
-                            "ISO 8601 end time of the event, written with "
-                            "the user's own local UTC offset (e.g. "
-                            "'2026-10-08T09:30:00-08:00'). Never convert it "
-                            "to UTC ('Z') yourself."
+                            "Local wall-clock end time of the event, with "
+                            "NO timezone suffix -- no 'Z', no '+/-HH:MM' "
+                            "offset (e.g. '2026-10-08T09:30:00'). Do not "
+                            "attempt any UTC conversion."
                         ),
                     },
                     "description": {
@@ -173,8 +188,8 @@ class CalendarCreateTool(BaseTool):
                 "create_calendar_event",
                 {
                     "title": params["title"],
-                    "start": params["start"],
-                    "end": params["end"],
+                    "start": _as_bare_local(params["start"]),
+                    "end": _as_bare_local(params["end"]),
                     "description": params.get("description", ""),
                 },
                 base_url=JARVIS_MAC_BASE_URL,

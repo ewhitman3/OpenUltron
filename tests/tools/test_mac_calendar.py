@@ -5,7 +5,12 @@ import pytest
 
 from ultron.core.types import ToolCall
 from ultron.tools._stubs import ToolExecutor
-from ultron.tools.mac_calendar import CalendarCreateTool, CalendarListTool, call_mac_tool
+from ultron.tools.mac_calendar import (
+    CalendarCreateTool,
+    CalendarListTool,
+    _as_bare_local,
+    call_mac_tool,
+)
 
 
 def test_call_mac_tool_posts_name_and_args_and_returns_result(respx_mock):
@@ -180,18 +185,67 @@ def test_calendar_list_benign_content_with_phone_number_and_url_untouched(
     assert "https://zoom.us/j/123" in result.content
 
 
-def test_calendar_create_start_end_descriptions_require_local_utc_offset():
-    """Live-session finding: the model wrote '9am' as literal UTC
-    ('09:00:00Z') instead of converting Pacific 9am to its correct UTC
-    offset, creating an event 8 hours off from what it told the user.
-    Asking for the local offset directly removes that conversion step."""
+def test_calendar_create_start_end_descriptions_forbid_any_timezone_suffix():
+    """Live-session finding: even after asking for the local UTC offset
+    directly, the model still wrote '9am' as literal UTC ('09:00:00Z').
+    Removing the offset arithmetic from the model's job entirely -- no
+    'Z', no explicit offset, just the bare wall-clock time -- is what
+    _as_bare_local below then enforces in code regardless of compliance."""
     params = CalendarCreateTool().spec.parameters["properties"]
-    assert "local utc offset" in params["start"]["description"].lower()
-    assert "local utc offset" in params["end"]["description"].lower()
-    assert "never convert it to utc" in params["start"]["description"].lower()
+    assert "no timezone suffix" in params["start"]["description"].lower()
+    assert "no timezone suffix" in params["end"]["description"].lower()
 
 
-def test_calendar_list_start_end_descriptions_require_local_utc_offset():
+def test_calendar_list_start_end_descriptions_forbid_any_timezone_suffix():
     params = CalendarListTool().spec.parameters["properties"]
-    assert "local utc offset" in params["start"]["description"].lower()
-    assert "local utc offset" in params["end"]["description"].lower()
+    assert "no timezone suffix" in params["start"]["description"].lower()
+    assert "no timezone suffix" in params["end"]["description"].lower()
+
+
+def test_as_bare_local_strips_trailing_z():
+    assert _as_bare_local("2027-01-01T09:00:00Z") == "2027-01-01T09:00:00"
+
+
+def test_as_bare_local_strips_numeric_offset():
+    assert _as_bare_local("2027-01-01T09:00:00-08:00") == "2027-01-01T09:00:00"
+    assert _as_bare_local("2027-01-01T09:00:00+05:30") == "2027-01-01T09:00:00"
+
+
+def test_as_bare_local_leaves_already_bare_string_unchanged():
+    assert _as_bare_local("2027-01-01T09:00:00") == "2027-01-01T09:00:00"
+
+
+def test_as_bare_local_leaves_date_only_string_unchanged():
+    # No time component at all -- must not mistake day-of-month digits
+    # ("-01") for a numeric UTC offset.
+    assert _as_bare_local("2027-01-01") == "2027-01-01"
+
+
+def test_calendar_create_strips_z_before_sending_to_mac(respx_mock, monkeypatch):
+    """The actual regression this closes: whatever suffix the model
+    attaches, the Mac must always receive a bare local string, since its
+    own astimezone() call already treats a naive datetime as real local
+    wall-clock time (DST included) -- no model compliance required."""
+    monkeypatch.setattr("ultron.tools.mac_calendar.JARVIS_MAC_BASE_URL", "http://fake-mac:8420")
+    route = respx_mock.post("http://fake-mac:8420/tool").respond(
+        200,
+        json={"result": '{"title": "Make breakfast", "start": "2027-01-01T09:00:00", "end": "2027-01-01T09:30:00"}'},
+    )
+    result = CalendarCreateTool().execute(
+        title="Make breakfast", start="2027-01-01T09:00:00Z", end="2027-01-01T09:30:00Z"
+    )
+    assert result.success is True
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["args"]["start"] == "2027-01-01T09:00:00"
+    assert sent["args"]["end"] == "2027-01-01T09:30:00"
+
+
+def test_calendar_list_strips_offset_before_sending_to_mac(respx_mock, monkeypatch):
+    monkeypatch.setattr("ultron.tools.mac_calendar.JARVIS_MAC_BASE_URL", "http://fake-mac:8420")
+    route = respx_mock.post("http://fake-mac:8420/tool").respond(200, json={"result": "[]"})
+    CalendarListTool().execute(
+        start="2026-10-08T00:00:00-08:00", end="2026-10-09T00:00:00-08:00"
+    )
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["args"]["start"] == "2026-10-08T00:00:00"
+    assert sent["args"]["end"] == "2026-10-09T00:00:00"
