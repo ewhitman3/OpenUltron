@@ -32,13 +32,19 @@ logger = logging.getLogger(__name__)
 # production: the identical "remind me to ..." request calling vault_log on
 # one sample and skipping it (while still claiming "Logged it: ...") on
 # another, at temperature 0.1. This regex flags requests where skipping a
-# tool call is suspicious, so the agent can give the model one corrective
+# tool call is suspicious -- task-capture language ("remind me", "remember
+# to", ...) and calendar-sounding language ("schedule a meeting", "put X on
+# my calendar", ...) alike -- so the agent can give the model one corrective
 # retry instead of returning an unverified completion claim.
 _ACTION_INTENT_RE = re.compile(
     r"\b(remind me|remember to|don't forget|log (?:that|this)|note that|"
     r"add (?:a |this )?(?:task|reminder)|capture (?:that|this)|"
     r"mark (?:this |it )?(?:as )?(?:done|complete|finished)|"
-    r"(?:i'm|i am) (?:done|finished) with)\b",
+    r"(?:i'm|i am) (?:done|finished) with|"
+    r"schedule (?:a |an )?(?:meeting|call|appointment|event)|"
+    r"put .+ on (?:my |the )?calendar|"
+    r"book (?:a |an )?(?:meeting|appointment|call)|"
+    r"set up a meeting)\b",
     re.IGNORECASE,
 )
 

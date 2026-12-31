@@ -288,6 +288,44 @@ class TestOrchestratorAgent:
         assert result.content == "Logged it: Buy milk tomorrow."
         assert engine.generate.call_count == 2
 
+    def test_scheduling_request_with_no_tool_call_retries(self):
+        """A scheduling-shaped request ("schedule a meeting at 3pm") answered
+        with no tool call gets one corrective retry, same as task-capture
+        language."""
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        engine.generate.side_effect = [
+            {
+                "content": "Scheduled it for 3pm.",
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+                "model": "test-model",
+                "finish_reason": "stop",
+            },
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "name": "calendar_create",
+                        "arguments": '{"title": "Meeting", "start": "2026-10-08T15:00:00", "end": "2026-10-08T15:30:00"}',
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14},
+                "model": "test-model",
+                "finish_reason": "tool_calls",
+            },
+            {
+                "content": "Scheduled: Meeting at 3pm.",
+                "usage": {"prompt_tokens": 20, "completion_tokens": 3, "total_tokens": 23},
+                "model": "test-model",
+                "finish_reason": "stop",
+            },
+        ]
+        agent = OrchestratorAgent(engine, "test-model", tools=[_CalculatorStub()])
+        result = agent.run("Schedule a meeting at 3pm.")
+        assert "Meeting" in result.content
+        assert engine.generate.call_count == 3
+
     def test_max_turns_exceeded(self):
         """When the engine keeps returning tool calls, stop after max_turns."""
         engine = MagicMock()
