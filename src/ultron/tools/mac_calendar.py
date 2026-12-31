@@ -103,3 +103,63 @@ class CalendarListTool(BaseTool):
             success=True,
             metadata={"count": len(events)},
         )
+
+
+@ToolRegistry.register("calendar_create")
+class CalendarCreateTool(BaseTool):
+    """Create a real Google Calendar event via the Mac calendar bridge."""
+
+    tool_id = "calendar_create"
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name=self.tool_id,
+            description=(
+                "Create a real Google Calendar event via the Mac's Google Calendar "
+                "bridge. If no end time is given by the caller, default the event "
+                "to a 30-minute duration."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": "Event title.",
+                    },
+                    "start": {
+                        "type": "string",
+                        "description": "ISO 8601 start time of the event.",
+                    },
+                    "end": {
+                        "type": "string",
+                        "description": "ISO 8601 end time of the event.",
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Optional event description.",
+                    },
+                },
+                "required": ["title", "start", "end"],
+            },
+            category="calendar",
+        )
+
+    def execute(self, **params: Any) -> ToolResult:
+        try:
+            response = call_mac_tool(
+                "create_calendar_event",
+                {
+                    "title": params["title"],
+                    "start": params["start"],
+                    "end": params["end"],
+                    "description": params.get("description", ""),
+                },
+                base_url=JARVIS_MAC_BASE_URL,
+            )
+        except (MacCalendarUnreachableError, RuntimeError) as exc:
+            return ToolResult(tool_name=self.tool_id, content=str(exc), success=False)
+
+        event = json.loads(response["result"])
+        content = f"Created \"{event['title']}\" — {event['start']} to {event['end']}"
+        return ToolResult(tool_name=self.tool_id, content=content, success=True)

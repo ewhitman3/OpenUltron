@@ -88,6 +88,7 @@ EXPECTED_TOOLS = {
     "calendar_search",
     # mac_calendar.py
     "calendar_list",
+    "calendar_create",
     # knowledge_search.py
     "knowledge_search",
     # browser.py

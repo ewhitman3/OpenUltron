@@ -1,7 +1,9 @@
+import json
+
 import httpx
 import pytest
 
-from ultron.tools.mac_calendar import CalendarListTool, call_mac_tool
+from ultron.tools.mac_calendar import CalendarCreateTool, CalendarListTool, call_mac_tool
 
 
 def test_call_mac_tool_posts_name_and_args_and_returns_result(respx_mock):
@@ -59,3 +61,41 @@ def test_calendar_list_mac_unreachable_returns_failed_tool_result(respx_mock, mo
     respx_mock.post("http://fake-mac:8420/tool").mock(side_effect=httpx.ConnectError("refused"))
     result = CalendarListTool().execute(start="2026-10-08T00:00:00", end="2026-10-09T00:00:00")
     assert result.success is False
+
+
+def test_calendar_create_sends_title_start_end_description(respx_mock, monkeypatch):
+    monkeypatch.setattr("ultron.tools.mac_calendar.JARVIS_MAC_BASE_URL", "http://fake-mac:8420")
+    route = respx_mock.post("http://fake-mac:8420/tool").respond(
+        200,
+        json={"result": '{"title": "Call Mom", "start": "2026-10-08T17:00:00", "end": "2026-10-08T17:30:00"}'},
+    )
+    result = CalendarCreateTool().execute(
+        title="Call Mom", start="2026-10-08T17:00:00", end="2026-10-08T17:30:00"
+    )
+    assert result.success is True
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["name"] == "create_calendar_event"
+    assert sent["args"]["title"] == "Call Mom"
+
+
+def test_calendar_create_mac_error_returns_failed_tool_result(respx_mock, monkeypatch):
+    monkeypatch.setattr("ultron.tools.mac_calendar.JARVIS_MAC_BASE_URL", "http://fake-mac:8420")
+    respx_mock.post("http://fake-mac:8420/tool").respond(200, json={"error": "end before start"})
+    result = CalendarCreateTool().execute(
+        title="Call Mom", start="2026-10-08T17:00:00", end="2026-10-08T16:00:00"
+    )
+    assert result.success is False
+    assert "end before start" in result.content
+
+
+def test_calendar_create_mac_unreachable_returns_failed_tool_result(respx_mock, monkeypatch):
+    monkeypatch.setattr("ultron.tools.mac_calendar.JARVIS_MAC_BASE_URL", "http://fake-mac:8420")
+    respx_mock.post("http://fake-mac:8420/tool").mock(side_effect=httpx.ConnectError("refused"))
+    result = CalendarCreateTool().execute(
+        title="Call Mom", start="2026-10-08T17:00:00", end="2026-10-08T17:30:00"
+    )
+    assert result.success is False
+
+
+def test_calendar_create_description_states_default_duration():
+    assert "30" in CalendarCreateTool().spec.description
