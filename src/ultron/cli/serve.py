@@ -472,10 +472,15 @@ def serve(
                     "prompt_builder"
                     in _inspect.signature(agent_cls.__init__).parameters
                 ):
+                    from ultron.channels.character_prompts import (
+                        with_tool_routing_rules,
+                    )
                     from ultron.prompt.builder import SystemPromptBuilder
 
                     agent_kwargs["prompt_builder"] = SystemPromptBuilder(
-                        agent_template=config.agent.default_system_prompt or "",
+                        agent_template=with_tool_routing_rules(
+                            config.agent.default_system_prompt
+                        ),
                         memory_files_config=config.memory_files,
                         system_prompt_config=config.system_prompt,
                     )

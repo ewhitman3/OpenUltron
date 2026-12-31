@@ -257,6 +257,24 @@ def test_riley_active_routes_through_agent_with_flavor_suffix(tmp_path):
     assert RILEY_FLAVOR_SUFFIX.strip() in prompt
 
 
+def test_riley_active_resolved_prompt_includes_calendar_routing_rule(tmp_path):
+    """Finding 1 regression guard: explicitly-selected Riley (via
+    /persona riley) must resolve a system prompt that actually contains the
+    clock-time -> calendar_create routing rule, not just vault_log --
+    previously only Ultron's character prompt carried this guidance."""
+    system = _make_system(agent_name="orchestrator", tmp_path=tmp_path)
+    mock_channel, handler, character_store = _wire(system, tmp_path)
+    character_store.set("telegram", "1", "riley")
+
+    handler(_make_channel_message(content="remind me to call the dentist at 3pm"))
+
+    prompt = system.ask.call_args.kwargs.get("system_prompt")
+    assert prompt is not None
+    assert "calendar_create" in prompt
+    assert "calendar_list" in prompt
+    assert "vault_log" in prompt
+
+
 def test_no_active_character_with_agent_set_is_byte_for_byte_unchanged(tmp_path):
     """The overwhelmingly common case (nobody has ever run /persona in this
     chat, and the live production config's default_agent routes every

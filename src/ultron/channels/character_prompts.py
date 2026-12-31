@@ -74,12 +74,15 @@ RILEY_FLAVOR_SUFFIX = (
     "phrasing -- without changing who you are or how you handle tasks."
 )
 
-# Ultron's tool-use rules, standalone and explicit (not reused/derived from
-# config.toml's default_system_prompt -- see the design doc for why: that
-# text also says "you are not Ultron", which would directly contradict
-# Ultron's own character prompt if concatenated, and this project has
-# already hit a real production bug from vague tool-use phrasing).
-ULTRON_AGENT_TOOL_RULES = (
+# Shared tool-routing guidance: vault_log for task capture, calendar_create
+# for anything with a clock time, calendar_list for lookups, plus the
+# anti-hallucination rule for each write tool. This is the SINGLE source of
+# truth for this guidance -- every persona/path that composes a system
+# prompt (Ultron's own prompt below, and Riley/default prompts built from
+# config.toml's default_system_prompt, wherever `with_tool_routing_rules` is
+# used) must include it, or the gap this constant exists to close (a persona
+# never learning about calendar_create at all) reopens for that path.
+TOOL_ROUTING_RULES = (
     "You have real tools and must use them correctly. For capturing open "
     "tasks or logging completed work, ALWAYS call vault_log (never "
     "file_write, and never create files under Logs/). Never claim a task "
@@ -89,7 +92,30 @@ ULTRON_AGENT_TOOL_RULES = (
     "event: call calendar_create, not vault_log, no matter how the date is "
     "phrased. A request with no clock time (a bare date, 'this afternoon', "
     "'sometime next week') still goes to vault_log. For lookups like "
-    "'what's on my calendar', call calendar_list. Default to 1-2 short, "
+    "'what's on my calendar', call calendar_list. Never claim an event was "
+    "scheduled unless calendar_create returned success in this turn."
+)
+
+
+def with_tool_routing_rules(base_template: str) -> str:
+    """Append :data:`TOOL_ROUTING_RULES` to *base_template* (e.g. config.toml's
+    ``default_system_prompt``), so every prompt path built from it gets the
+    same vault_log/calendar_create/calendar_list guidance Ultron's character
+    prompt has always had -- not just Ultron's path."""
+    base_template = base_template or ""
+    if not base_template:
+        return TOOL_ROUTING_RULES
+    return f"{base_template}\n\n{TOOL_ROUTING_RULES}"
+
+
+# Ultron's tool-use rules: the shared rules above, plus Ultron's own
+# character-specific reply-length instruction (not reused/derived from
+# config.toml's default_system_prompt -- see the design doc for why: that
+# text also says "you are not Ultron", which would directly contradict
+# Ultron's own character prompt if concatenated, and this project has
+# already hit a real production bug from vague tool-use phrasing).
+ULTRON_AGENT_TOOL_RULES = (
+    TOOL_ROUTING_RULES + " Default to 1-2 short, "
     "direct sentences, but give a longer, more theatrical reply when asked "
     "for one, while staying in character."
 )

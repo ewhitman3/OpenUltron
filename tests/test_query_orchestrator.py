@@ -201,6 +201,18 @@ class TestRunAgentPersonaWiring:
         assert seen["system_prompt"] is None
         assert seen["prompt_builder"] is not None
 
+    def test_channel_turn_persona_builder_includes_calendar_routing_rule(self):
+        """Finding 1 regression guard: the no-persona-set / default channel
+        turn (the overwhelmingly common production case for Riley) must
+        resolve a system prompt that actually contains the clock-time ->
+        calendar_create routing rule, not just vault_log -- this is the
+        exact gap where Task 5's rule never reached Riley."""
+        seen = self._run(None)
+        prompt = seen["prompt_builder"].build()
+        assert "calendar_create" in prompt
+        assert "calendar_list" in prompt
+        assert "vault_log" in prompt
+
     def test_explicit_empty_prompt_overrides_config(self):
         seen = self._run("", "configured prompt")
         assert seen["system_prompt"] == ""

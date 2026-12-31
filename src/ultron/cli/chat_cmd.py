@@ -309,10 +309,15 @@ def chat(
                     "prompt_builder"
                     in _inspect.signature(agent_cls.__init__).parameters
                 ):
+                    from ultron.channels.character_prompts import (
+                        with_tool_routing_rules,
+                    )
                     from ultron.prompt.builder import SystemPromptBuilder
 
                     kwargs["prompt_builder"] = SystemPromptBuilder(
-                        agent_template=config.agent.default_system_prompt or "",
+                        agent_template=with_tool_routing_rules(
+                            config.agent.default_system_prompt
+                        ),
                         memory_files_config=effective_mf,
                         system_prompt_config=config.system_prompt,
                     )
@@ -403,10 +408,11 @@ def chat(
 
     # Conversation state
     if not system_prompt:
+        from ultron.channels.character_prompts import with_tool_routing_rules
         from ultron.prompt.builder import SystemPromptBuilder
 
         builder = SystemPromptBuilder(
-            agent_template=config.agent.default_system_prompt or "",
+            agent_template=with_tool_routing_rules(config.agent.default_system_prompt),
             memory_files_config=effective_mf,
             system_prompt_config=config.system_prompt,
         )

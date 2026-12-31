@@ -219,6 +219,7 @@ class UltronSystem:
             RILEY_FLAVOR_SUFFIX,
             ULTRON_AGENT_TOOL_RULES,
             fetch_valid_characters,
+            with_tool_routing_rules,
         )
         from ultron.channels.voice_character_store import VoiceCharacterStore
         from ultron.core.config import JARVIS_MAC_BASE_URL
@@ -367,7 +368,9 @@ class UltronSystem:
                     if active_character == "riley":
                         system_prompt = SystemPromptBuilder(
                             agent_template=(
-                                _system.config.agent.default_system_prompt
+                                with_tool_routing_rules(
+                                    _system.config.agent.default_system_prompt
+                                )
                                 + RILEY_FLAVOR_SUFFIX
                             ),
                             memory_files_config=_system.config.memory_files,

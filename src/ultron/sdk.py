@@ -532,10 +532,13 @@ class Ultron:
         import inspect as _inspect
 
         if "prompt_builder" in _inspect.signature(agent_cls.__init__).parameters:
+            from ultron.channels.character_prompts import with_tool_routing_rules
             from ultron.prompt.builder import SystemPromptBuilder
 
             agent_kwargs["prompt_builder"] = SystemPromptBuilder(
-                agent_template=self._config.agent.default_system_prompt or "",
+                agent_template=with_tool_routing_rules(
+                    self._config.agent.default_system_prompt
+                ),
                 memory_files_config=self._config.memory_files,
                 system_prompt_config=self._config.system_prompt,
             )
