@@ -675,8 +675,10 @@ class _CalendarCreateEchoStub(BaseTool):
 
 class TestMaybeCorrectCalendarDate:
     """Live-session finding: the model knows the current date/time but
-    defaults a bare time-of-day request ("at noon", no date word) to
-    tomorrow even when today's instance of that time hasn't passed yet."""
+    doesn't reliably compute relative dates from it -- a bare time-of-day
+    request ("at noon", no date word) defaulted to tomorrow even when
+    today's instance of that time hadn't passed yet, and a literal
+    "tomorrow" once landed two days out instead of one."""
 
     NOW = datetime(2026, 12, 31, 10, 49, 0)  # Thursday, 10:49am
 
@@ -694,10 +696,39 @@ class TestMaybeCorrectCalendarDate:
         assert args["start"] == "2026-12-31T12:00:00"
         assert args["end"] == "2026-12-31T12:30:00"
 
-    def test_leaves_explicit_date_untouched(self):
+    def test_leaves_explicit_date_untouched_when_already_correct(self):
         tc = self._tool_call("2027-01-01T12:00:00Z", "2027-01-01T12:30:00Z")
         corrected = _maybe_correct_calendar_date(
             tc, "Remind me tomorrow at noon to order lunch.", now=self.NOW
+        )
+        assert corrected is tc
+
+    def test_corrects_tomorrow_when_model_picked_wrong_day(self):
+        """Reproduces the live bug: "tomorrow" from Dec 31 landed on Jan 2
+        (two days out) instead of Jan 1 (one day out)."""
+        tc = self._tool_call("2027-01-02T10:00:00Z", "2027-01-02T10:30:00Z")
+        corrected = _maybe_correct_calendar_date(
+            tc, "Remind me tomorrow to start cleaning the garage.", now=self.NOW
+        )
+        args = json.loads(corrected.arguments)
+        assert args["start"] == "2027-01-01T10:00:00Z"
+        assert args["end"] == "2027-01-01T10:30:00Z"
+
+    def test_corrects_today_when_model_picked_wrong_day(self):
+        tc = self._tool_call("2027-01-01T15:00:00Z", "2027-01-01T15:30:00Z")
+        corrected = _maybe_correct_calendar_date(
+            tc, "Remind me today at 3pm to call the dentist.", now=self.NOW
+        )
+        args = json.loads(corrected.arguments)
+        assert args["start"] == "2026-12-31T15:00:00Z"
+        assert args["end"] == "2026-12-31T15:30:00Z"
+
+    def test_leaves_other_explicit_date_untouched_even_when_wrong(self):
+        """Weekday/month/digit dates aren't cheaply verifiable -- still out
+        of scope, even if the model's choice looks wrong."""
+        tc = self._tool_call("2027-01-09T10:00:00Z", "2027-01-09T10:30:00Z")
+        corrected = _maybe_correct_calendar_date(
+            tc, "Remind me next Monday to renew my license.", now=self.NOW
         )
         assert corrected is tc
 

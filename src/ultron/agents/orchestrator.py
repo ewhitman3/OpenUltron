@@ -62,17 +62,19 @@ _ACTION_RETRY_NUDGE = (
 )
 
 # Live-session finding: the model reliably knows the current date/time (it's
-# told explicitly every turn) but does not reliably reason about whether a
-# bare time-of-day ("remind me at noon") has already passed today -- it
-# defaulted to tomorrow even when today's instance of that time was still
-# ahead. If the user names no date at all, trust the model's date choice
-# only when it still makes sense; otherwise correct it in code rather than
-# iterate on prompt wording again (the same fix applied to the earlier
-# UTC-offset bug).
-_EXPLICIT_DATE_RE = re.compile(
-    r"\b(today|tonight|tomorrow|next|"
-    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
-    r"january|february|march|april|may|june|july|august|september|"
+# told explicitly every turn) but does not reliably compute relative dates
+# from it -- a bare time-of-day ("remind me at noon") defaulted to tomorrow
+# even when today's instance of that time was still ahead, and a literal
+# "tomorrow" once landed two days out instead of one. "Today"/"tomorrow" have
+# a cheap, unambiguous ground truth (today's date, or today + 1 day) we can
+# check and correct in either direction. Other explicit-date phrasing
+# (weekday names, months, digit dates, "next ...") needs real calendar math
+# to verify and is left untouched -- not fixed by this change.
+_TOMORROW_WORD_RE = re.compile(r"\btomorrow\b", re.IGNORECASE)
+_TODAY_WORD_RE = re.compile(r"\btoday\b|\btonight\b", re.IGNORECASE)
+_OTHER_EXPLICIT_DATE_RE = re.compile(
+    r"\bnext\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|"
+    r"\b(?:january|february|march|april|may|june|july|august|september|"
     r"october|november|december)\b|\d{1,2}[/-]\d{1,2}",
     re.IGNORECASE,
 )
@@ -97,13 +99,13 @@ def _split_iso(iso_str: str) -> Optional[tuple[date, dtime, str]]:
 def _maybe_correct_calendar_date(
     tc: ToolCall, input: str, *, now: Optional[datetime] = None
 ) -> ToolCall:
-    """If *input* names no explicit date, and calendar_create's start/end
-    fall on a day later than today even though the named time-of-day has
-    not yet passed today, shift both back to today -- preserving
-    time-of-day and duration -- instead of trusting the model's own date
-    judgment for a bare time-only request. Never shifts a date backward
-    past today."""
-    if tc.name != "calendar_create" or _EXPLICIT_DATE_RE.search(input):
+    """Correct calendar_create's start/end date to a deterministic ground
+    truth -- today, for "today"/"tonight"; today + 1 day, for "tomorrow";
+    today, for a bare time-of-day request with no date named at all and
+    whose time hasn't passed yet today -- instead of trusting the model's
+    own date arithmetic. Any other explicit-date phrasing (weekday names,
+    months, digit dates, "next ...") is left untouched."""
+    if tc.name != "calendar_create":
         return tc
 
     try:
@@ -117,10 +119,22 @@ def _maybe_correct_calendar_date(
 
     current = now or datetime.now().astimezone()
     start_date, start_time, start_suffix = start_parts
-    if start_date <= current.date() or start_time <= current.time():
+
+    if _TOMORROW_WORD_RE.search(input):
+        expected_date = current.date() + timedelta(days=1)
+    elif _TODAY_WORD_RE.search(input):
+        expected_date = current.date()
+    elif _OTHER_EXPLICIT_DATE_RE.search(input):
+        return tc
+    elif start_date <= current.date() or start_time <= current.time():
+        return tc  # bare time-of-day, nothing to correct
+    else:
+        expected_date = current.date()
+
+    if start_date == expected_date:
         return tc
 
-    day_shift = start_date - current.date()
+    day_shift = start_date - expected_date
     end_date, end_time, end_suffix = end_parts
     args["start"] = f"{start_date - day_shift}T{start_time.isoformat()}{start_suffix}"
     args["end"] = f"{end_date - day_shift}T{end_time.isoformat()}{end_suffix}"
