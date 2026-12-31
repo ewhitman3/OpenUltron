@@ -93,7 +93,12 @@ TOOL_ROUTING_RULES = (
     "phrased. A request with no clock time (a bare date, 'this afternoon', "
     "'sometime next week') still goes to vault_log. For lookups like "
     "'what's on my calendar', call calendar_list. Never claim an event was "
-    "scheduled unless calendar_create returned success in this turn."
+    "scheduled unless calendar_create returned success in this turn. If a "
+    "tool's observation says it failed, tell the user it failed -- never "
+    "substitute a plausible-sounding answer in its place. Never claim you "
+    "created, scheduled, logged, adjusted, or checked something unless a "
+    "tool actually ran and succeeded this turn; if no tool ran, say you "
+    "are not certain rather than repeating old information as current."
 )
 
 

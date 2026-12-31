@@ -41,3 +41,24 @@ def test_with_tool_routing_rules_appends_to_a_nonempty_base():
 def test_with_tool_routing_rules_handles_empty_base():
     assert with_tool_routing_rules("") == TOOL_ROUTING_RULES
     assert with_tool_routing_rules(None) == TOOL_ROUTING_RULES
+
+
+def test_tool_rules_require_reporting_a_failed_tool_honestly():
+    """Live-session finding: file_read failed ('File not found') and the
+    model answered 'no important emails' anyway. The narrow vault_log/
+    calendar_create guards don't cover this -- file_read isn't even named
+    by them. Need a general rule covering any tool's failure."""
+    rules_lower = TOOL_ROUTING_RULES.lower()
+    assert "failed" in rules_lower
+    assert "never substitute a plausible-sounding answer" in rules_lower
+
+
+def test_tool_rules_forbid_claiming_an_action_with_no_tool_call_this_turn():
+    """Live-session finding: asked to adjust a calendar event (no edit tool
+    exists), the model said 'Adjusted that' with zero tool call. Asked the
+    same calendar question twice, the second answer reused the first
+    turn's tool result with no fresh call -- which would hide a Mac that
+    went to sleep in between."""
+    rules_lower = TOOL_ROUTING_RULES.lower()
+    assert "unless a tool actually ran and succeeded this turn" in rules_lower
+    assert "not certain" in rules_lower
