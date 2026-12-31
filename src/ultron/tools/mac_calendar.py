@@ -60,11 +60,21 @@ class CalendarListTool(BaseTool):
                 "properties": {
                     "start": {
                         "type": "string",
-                        "description": "ISO 8601 start of the range to list events in.",
+                        "description": (
+                            "ISO 8601 start of the range to list events in, "
+                            "written with the user's own local UTC offset "
+                            "(e.g. '2026-10-08T09:00:00-08:00'). Never "
+                            "convert it to UTC ('Z') yourself."
+                        ),
                     },
                     "end": {
                         "type": "string",
-                        "description": "ISO 8601 end of the range to list events in.",
+                        "description": (
+                            "ISO 8601 end of the range to list events in, "
+                            "written with the user's own local UTC offset "
+                            "(e.g. '2026-10-09T00:00:00-08:00'). Never "
+                            "convert it to UTC ('Z') yourself."
+                        ),
                     },
                     "query": {
                         "type": "string",
@@ -131,11 +141,21 @@ class CalendarCreateTool(BaseTool):
                     },
                     "start": {
                         "type": "string",
-                        "description": "ISO 8601 start time of the event.",
+                        "description": (
+                            "ISO 8601 start time of the event, written with "
+                            "the user's own local UTC offset (e.g. "
+                            "'2026-10-08T09:00:00-08:00'). Never convert it "
+                            "to UTC ('Z') yourself."
+                        ),
                     },
                     "end": {
                         "type": "string",
-                        "description": "ISO 8601 end time of the event.",
+                        "description": (
+                            "ISO 8601 end time of the event, written with "
+                            "the user's own local UTC offset (e.g. "
+                            "'2026-10-08T09:30:00-08:00'). Never convert it "
+                            "to UTC ('Z') yourself."
+                        ),
                     },
                     "description": {
                         "type": "string",

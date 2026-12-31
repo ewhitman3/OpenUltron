@@ -178,3 +178,20 @@ def test_calendar_list_benign_content_with_phone_number_and_url_untouched(
     assert result.metadata.get("injection_flagged") is None
     assert "555-123-4567" in result.content
     assert "https://zoom.us/j/123" in result.content
+
+
+def test_calendar_create_start_end_descriptions_require_local_utc_offset():
+    """Live-session finding: the model wrote '9am' as literal UTC
+    ('09:00:00Z') instead of converting Pacific 9am to its correct UTC
+    offset, creating an event 8 hours off from what it told the user.
+    Asking for the local offset directly removes that conversion step."""
+    params = CalendarCreateTool().spec.parameters["properties"]
+    assert "local utc offset" in params["start"]["description"].lower()
+    assert "local utc offset" in params["end"]["description"].lower()
+    assert "never convert it to utc" in params["start"]["description"].lower()
+
+
+def test_calendar_list_start_end_descriptions_require_local_utc_offset():
+    params = CalendarListTool().spec.parameters["properties"]
+    assert "local utc offset" in params["start"]["description"].lower()
+    assert "local utc offset" in params["end"]["description"].lower()

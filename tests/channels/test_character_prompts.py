@@ -53,6 +53,17 @@ def test_tool_rules_require_reporting_a_failed_tool_honestly():
     assert "never substitute a plausible-sounding answer" in rules_lower
 
 
+def test_tool_rules_forbid_inventing_a_clock_time_for_vague_phrasing():
+    """Live-session finding: 'tomorrow morning' names no specific hour --
+    the same category as the rule's own 'this afternoon' example, which
+    should go to vault_log -- but the model invented its own 9am and
+    called calendar_create anyway. Tighten the rule's own examples and
+    forbid inventing an hour that wasn't given."""
+    rules_lower = TOOL_ROUTING_RULES.lower()
+    assert "tomorrow morning" in rules_lower
+    assert "invent" in rules_lower
+
+
 def test_tool_rules_forbid_claiming_an_action_with_no_tool_call_this_turn():
     """Live-session finding: asked to adjust a calendar event (no edit tool
     exists), the model said 'Adjusted that' with zero tool call. Asked the
