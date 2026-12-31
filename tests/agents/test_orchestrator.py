@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
+from datetime import datetime
+
 from ultron.agents._stubs import AgentContext
-from ultron.agents.orchestrator import _ACTION_INTENT_RE, OrchestratorAgent
+from ultron.agents.orchestrator import (
+    _ACTION_INTENT_RE,
+    _maybe_correct_calendar_date,
+    OrchestratorAgent,
+)
 from ultron.core.events import EventBus, EventType
-from ultron.core.types import Conversation, Message, Role, ToolResult
+from ultron.core.types import Conversation, Message, Role, ToolCall, ToolResult
 from ultron.tools._stubs import BaseTool, ToolSpec
 
 # ---------------------------------------------------------------------------
@@ -630,6 +637,131 @@ class TestOrchestratorAgent:
         result = agent.run("Calc")
         # Should use the partial content if available
         assert result.content == "partial"
+
+
+class _CalendarCreateEchoStub(BaseTool):
+    """Echoes back whatever arguments it was actually dispatched with, so a
+    test can see whether the orchestrator corrected them before execution."""
+
+    tool_id = "calendar_create"
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="calendar_create",
+            description="Calendar create stub.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "start": {"type": "string"},
+                    "end": {"type": "string"},
+                },
+                "required": ["title", "start", "end"],
+            },
+        )
+
+    def execute(self, **params) -> ToolResult:
+        return ToolResult(
+            tool_name="calendar_create", content=json.dumps(params), success=True
+        )
+
+
+class TestMaybeCorrectCalendarDate:
+    """Live-session finding: the model knows the current date/time but
+    defaults a bare time-of-day request ("at noon", no date word) to
+    tomorrow even when today's instance of that time hasn't passed yet."""
+
+    NOW = datetime(2026, 12, 31, 10, 49, 0)  # Thursday, 10:49am
+
+    def _tool_call(self, start: str, end: str, name: str = "calendar_create") -> ToolCall:
+        return ToolCall(
+            id="call_1",
+            name=name,
+            arguments=json.dumps({"title": "Take a break", "start": start, "end": end}),
+        )
+
+    def test_shifts_bare_time_to_today_when_not_yet_passed(self):
+        tc = self._tool_call("2027-01-01T12:00:00", "2027-01-01T12:30:00")
+        corrected = _maybe_correct_calendar_date(tc, "Remind me at noon to take a break.", now=self.NOW)
+        args = json.loads(corrected.arguments)
+        assert args["start"] == "2026-12-31T12:00:00"
+        assert args["end"] == "2026-12-31T12:30:00"
+
+    def test_leaves_explicit_date_untouched(self):
+        tc = self._tool_call("2027-01-01T12:00:00Z", "2027-01-01T12:30:00Z")
+        corrected = _maybe_correct_calendar_date(
+            tc, "Remind me tomorrow at noon to order lunch.", now=self.NOW
+        )
+        assert corrected is tc
+
+    def test_leaves_bare_time_untouched_when_already_passed_today(self):
+        now = datetime(2026, 12, 31, 13, 0, 0)  # 1pm -- noon already passed
+        tc = self._tool_call("2027-01-01T12:00:00", "2027-01-01T12:30:00")
+        corrected = _maybe_correct_calendar_date(tc, "Remind me at noon to take a break.", now=now)
+        assert corrected is tc
+
+    def test_is_noop_when_model_already_chose_today(self):
+        tc = self._tool_call("2026-12-31T12:00:00", "2026-12-31T12:30:00")
+        corrected = _maybe_correct_calendar_date(tc, "Remind me at noon to take a break.", now=self.NOW)
+        assert corrected is tc
+
+    def test_ignores_non_calendar_create_tool_calls(self):
+        tc = ToolCall(
+            id="call_1",
+            name="calendar_list",
+            arguments=json.dumps({"start": "2027-01-01T00:00:00", "end": "2027-01-02T00:00:00"}),
+        )
+        corrected = _maybe_correct_calendar_date(tc, "What's on my calendar?", now=self.NOW)
+        assert corrected is tc
+
+    def test_preserves_suffix_when_shifting(self):
+        tc = self._tool_call("2027-01-01T12:00:00Z", "2027-01-01T12:30:00Z")
+        corrected = _maybe_correct_calendar_date(tc, "Remind me at noon to take a break.", now=self.NOW)
+        args = json.loads(corrected.arguments)
+        assert args["start"] == "2026-12-31T12:00:00Z"
+        assert args["end"] == "2026-12-31T12:30:00Z"
+
+    def test_end_to_end_via_orchestrator_run(self):
+        """The correction must apply before the tool is actually dispatched,
+        not just in the helper in isolation."""
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        engine.generate.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "name": "calendar_create",
+                        "arguments": json.dumps(
+                            {
+                                "title": "Take a break",
+                                "start": "2027-01-01T12:00:00Z",
+                                "end": "2027-01-01T12:30:00Z",
+                            }
+                        ),
+                    }
+                ],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+                "model": "test-model",
+                "finish_reason": "tool_calls",
+            },
+            {
+                "content": "Scheduled it for noon.",
+                "usage": {"prompt_tokens": 15, "completion_tokens": 5, "total_tokens": 20},
+                "model": "test-model",
+                "finish_reason": "stop",
+            },
+        ]
+        agent = OrchestratorAgent(engine, "test-model", tools=[_CalendarCreateEchoStub()])
+        with patch(
+            "ultron.agents.orchestrator.datetime",
+            **{"now.return_value.astimezone.return_value": self.NOW},
+        ):
+            result = agent.run("Remind me at noon to take a break.")
+        dispatched_args = json.loads(result.tool_results[0].content)
+        assert dispatched_args["start"] == "2026-12-31T12:00:00Z"
 
 
 class TestOrchestratorStructuredMode:
