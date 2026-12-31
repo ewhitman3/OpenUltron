@@ -301,6 +301,7 @@ DEFAULT_TOOL_CAPABILITIES: Dict[str, List[str]] = {
     "text_to_speech": [Capability.NETWORK_FETCH, Capability.FILE_WRITE],
     "think": [],
     "user_profile_manage": [Capability.FILE_READ, Capability.FILE_WRITE],
+    "vault_log": [Capability.FILE_WRITE],
     "web_search": [Capability.NETWORK_FETCH],
 }
 
