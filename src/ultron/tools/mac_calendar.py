@@ -45,6 +45,7 @@ class CalendarListTool(BaseTool):
     """List or search Google Calendar events via the Mac calendar bridge."""
 
     tool_id = "calendar_list"
+    is_local = False
 
     @property
     def spec(self) -> ToolSpec:
@@ -110,6 +111,7 @@ class CalendarCreateTool(BaseTool):
     """Create a real Google Calendar event via the Mac calendar bridge."""
 
     tool_id = "calendar_create"
+    is_local = False
 
     @property
     def spec(self) -> ToolSpec:
