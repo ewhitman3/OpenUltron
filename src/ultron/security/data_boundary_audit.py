@@ -231,7 +231,7 @@ GENERIC_NETWORK_TOOLS = {"http_request"}
 WEATHER_TOOLS = {"get_weather"}
 MARKET_DATA_TOOLS = {"fx_macro_data"}
 CHANNEL_OUTBOUND_TOOLS = {"channel_send"}
-CONNECTOR_NETWORK_TOOLS = {"digest_collect", "execute_pending_actions"}
+CONNECTOR_NETWORK_TOOLS = {"calendar_list", "digest_collect", "execute_pending_actions"}
 CLOUD_MEDIA_TOOLS = {"audio_transcribe", "image_generate", "text_to_speech"}
 CLOUD_TTS_BACKENDS = {"cartesia", "elevenlabs", "openai", "openai_tts"}
 # Local knowledge chunks scanned by an inference engine (Deep Research path).
@@ -1069,6 +1069,8 @@ def _audit_tool_surfaces(config: Any, builder: _FindingBuilder) -> None:
     connector_tools = tools & CONNECTOR_NETWORK_TOOLS
     if connector_tools:
         paths = []
+        if "calendar_list" in connector_tools:
+            paths.append("start/end/query arguments -> Mac calendar bridge (Google Calendar)")
         if "digest_collect" in connector_tools:
             paths.append("authenticated sync requests -> configured connector services")
         if "execute_pending_actions" in connector_tools:
