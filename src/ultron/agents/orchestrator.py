@@ -56,9 +56,27 @@ _ACTION_INTENT_RE = re.compile(
 
 _ACTION_RETRY_NUDGE = (
     "You responded without calling any tool. If this request requires "
-    "capturing a task, logging work, or another real action, call the "
-    "appropriate tool now. Do not claim an action was taken unless you "
-    "call the tool for it."
+    "capturing a task, logging work, checking current state (calendar, "
+    "email, tasks), or another real action, call the appropriate tool "
+    "now. Do not claim an action was taken, or state current information "
+    "as fact, unless you call the tool for it."
+)
+
+# Live-session finding: a lookup question ("What's on my calendar for
+# tomorrow?") got answered correctly-but-from-memory with no tool call at
+# all -- _ACTION_INTENT_RE deliberately excludes lookups (it's for capture/
+# schedule intent), so this phrasing got neither the retry above nor any
+# honesty check. Same risk as a completion claim: a stale or wrong answer
+# looks identical to a fresh one, and would hide an unreachable Mac just as
+# easily as the email-lookup failure that started this investigation.
+_LOOKUP_INTENT_RE = re.compile(
+    r"what'?s on my (?:calendar|schedule)|"
+    r"what do i have (?:today|tomorrow|this week|going on)|"
+    r"(?:any|do i have any) (?:important )?emails?|"
+    r"check my (?:email|inbox|calendar|schedule)|"
+    r"is there anything on my (?:calendar|schedule)|"
+    r"do i have anything (?:scheduled|on (?:my|the) calendar)",
+    re.IGNORECASE,
 )
 
 # Live-session finding: the model reliably knows the current date/time (it's
@@ -161,15 +179,26 @@ _NO_TOOL_RAN_FALLBACK = (
     "saved or changed. Could you try again?"
 )
 
+_NO_TOOL_RAN_LOOKUP_FALLBACK = (
+    "I'm not certain -- I didn't actually check that this turn. Could you "
+    "ask again so I can look it up?"
+)
 
-def _maybe_defuse_unverified_completion_claim(
-    content: str, all_tool_results: list[ToolResult]
+
+def _maybe_defuse_unverified_claim(
+    content: str, input: str, all_tool_results: list[ToolResult]
 ) -> str:
-    """Replace a completion claim with an honest fallback when nothing
-    actually ran this turn to back it up."""
-    if all_tool_results or not _COMPLETION_CLAIM_RE.search(content):
+    """Replace a confident claim with an honest fallback when nothing
+    actually ran this turn to back it up -- either a lookup question
+    answered from memory instead of a fresh check, or a claimed
+    completion with no tool call behind it."""
+    if all_tool_results:
         return content
-    return _NO_TOOL_RAN_FALLBACK
+    if _LOOKUP_INTENT_RE.search(input):
+        return _NO_TOOL_RAN_LOOKUP_FALLBACK
+    if _COMPLETION_CLAIM_RE.search(content):
+        return _NO_TOOL_RAN_FALLBACK
+    return content
 
 
 def _protocol_marker_view(text: str) -> str:
@@ -607,7 +636,10 @@ class OrchestratorAgent(ToolUsingAgent):
                     openai_tools
                     and not action_retry_used
                     and not all_tool_results
-                    and _ACTION_INTENT_RE.search(input)
+                    and (
+                        _ACTION_INTENT_RE.search(input)
+                        or _LOOKUP_INTENT_RE.search(input)
+                    )
                 ):
                     action_retry_used = True
                     messages.append(Message(role=Role.ASSISTANT, content=content))
@@ -618,8 +650,8 @@ class OrchestratorAgent(ToolUsingAgent):
 
                 content = self._check_continuation(result, messages)
                 content = self._strip_think_tags(content)
-                content = _maybe_defuse_unverified_completion_claim(
-                    content, all_tool_results
+                content = _maybe_defuse_unverified_claim(
+                    content, input, all_tool_results
                 )
                 self._emit_turn_end(turns=turns, content_length=len(content))
                 return AgentResult(

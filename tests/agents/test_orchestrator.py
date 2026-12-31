@@ -15,7 +15,7 @@ from ultron.agents._stubs import AgentContext
 from ultron.agents.orchestrator import (
     _ACTION_INTENT_RE,
     _maybe_correct_calendar_date,
-    _maybe_defuse_unverified_completion_claim,
+    _maybe_defuse_unverified_claim,
     OrchestratorAgent,
 )
 from ultron.core.events import EventBus, EventType
@@ -801,16 +801,19 @@ class TestMaybeCorrectCalendarDate:
         assert dispatched_args["start"] == "2026-12-31T12:00:00Z"
 
 
-class TestMaybeDefuseUnverifiedCompletionClaim:
+class TestMaybeDefuseUnverifiedClaim:
     """Live-session finding: after the one corrective retry also produces no
     tool call, the model sometimes still claims a confident completion
-    ("Adjusted your calendar for 2 p.m. today") with nothing ever having
-    run. all_tool_results empty is a hard guarantee nothing happened."""
+    ("Adjusted your calendar for 2 p.m. today") or answers a lookup from
+    memory ("What's on my calendar tomorrow?" with tool_results: []) with
+    nothing ever having run. all_tool_results empty is a hard guarantee
+    nothing happened."""
 
     def test_defuses_completion_claim_when_nothing_ran(self):
-        result = _maybe_defuse_unverified_completion_claim(
+        result = _maybe_defuse_unverified_claim(
             "My bad, let's set that reminder properly. Adjusted your calendar "
             "for 2 p.m. today: \"Stretch legs\".",
+            "Remind me at 2 p.m. to stretch my legs.",
             [],
         )
         assert result == (
@@ -819,17 +822,50 @@ class TestMaybeDefuseUnverifiedCompletionClaim:
         )
 
     def test_leaves_plain_chat_untouched_when_nothing_ran(self):
-        result = _maybe_defuse_unverified_completion_claim("Hello! How can I help?", [])
+        result = _maybe_defuse_unverified_claim(
+            "Hello! How can I help?", "Hi there", []
+        )
         assert result == "Hello! How can I help?"
 
     def test_leaves_completion_claim_untouched_when_a_tool_really_ran(self):
         tool_results = [ToolResult(tool_name="calendar_create", content="ok", success=True)]
-        result = _maybe_defuse_unverified_completion_claim("Scheduled it for 3pm.", tool_results)
+        result = _maybe_defuse_unverified_claim(
+            "Scheduled it for 3pm.", "Remind me at 3pm to call Sam.", tool_results
+        )
         assert result == "Scheduled it for 3pm."
 
-    def test_leaves_lookup_style_recall_untouched(self):
-        result = _maybe_defuse_unverified_completion_claim("You have 3 events today.", [])
+    def test_defuses_lookup_recall_when_nothing_ran(self):
+        result = _maybe_defuse_unverified_claim(
+            "You have 3 events today.", "What's on my calendar for tomorrow?", []
+        )
+        assert result == (
+            "I'm not certain -- I didn't actually check that this turn. "
+            "Could you ask again so I can look it up?"
+        )
+
+    def test_leaves_lookup_untouched_when_a_tool_really_ran(self):
+        tool_results = [ToolResult(tool_name="calendar_list", content="ok", success=True)]
+        result = _maybe_defuse_unverified_claim(
+            "You have 3 events today.", "What's on my calendar for tomorrow?", tool_results
+        )
         assert result == "You have 3 events today."
+
+    @pytest.mark.parametrize(
+        "phrasing",
+        [
+            "What's on my calendar for tomorrow?",
+            "What's on my schedule today?",
+            "What do I have going on this week?",
+            "Do I have any important emails?",
+            "Check my inbox",
+            "Is there anything on my calendar today?",
+            "Do I have anything scheduled tomorrow?",
+        ],
+    )
+    def test_lookup_intent_regex_matches_common_phrasings(self, phrasing):
+        from ultron.agents.orchestrator import _LOOKUP_INTENT_RE
+
+        assert _LOOKUP_INTENT_RE.search(phrasing) is not None
 
     def test_end_to_end_defuses_hallucinated_adjustment(self):
         """Reproduces the live failure: two toolless turns on a 'remind me'
@@ -860,6 +896,38 @@ class TestMaybeDefuseUnverifiedCompletionClaim:
             "was saved or changed. Could you try again?"
         )
         assert result.tool_results == []
+
+    def test_end_to_end_defuses_hallucinated_lookup_recall(self):
+        """Reproduces the live failure: 'What's on my calendar for
+        tomorrow?' answered correctly-sounding but with zero tool calls,
+        even after the now-widened retry also fails to produce one."""
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        engine.generate.side_effect = [
+            {
+                "content": "You have 2 events tomorrow.",
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+                "model": "test-model",
+                "finish_reason": "stop",
+            },
+            {
+                "content": (
+                    "You've got a couple of things on your calendar for "
+                    "tomorrow: 10 a.m. and noon."
+                ),
+                "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14},
+                "model": "test-model",
+                "finish_reason": "stop",
+            },
+        ]
+        agent = OrchestratorAgent(engine, "test-model", tools=[_CalendarCreateEchoStub()])
+        result = agent.run("What's on my calendar for tomorrow?")
+        assert result.content == (
+            "I'm not certain -- I didn't actually check that this turn. "
+            "Could you ask again so I can look it up?"
+        )
+        assert result.tool_results == []
+        assert engine.generate.call_count == 2
 
 
 class TestOrchestratorStructuredMode:
