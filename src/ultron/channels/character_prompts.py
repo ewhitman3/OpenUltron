@@ -100,7 +100,11 @@ TOOL_ROUTING_RULES = (
     "substitute a plausible-sounding answer in its place. Never claim you "
     "created, scheduled, logged, adjusted, or checked something unless a "
     "tool actually ran and succeeded this turn; if no tool ran, say you "
-    "are not certain rather than repeating old information as current."
+    "are not certain rather than repeating old information as current. "
+    "You have no email tool configured -- there is no inbox file and no "
+    "Gmail connector. If asked about email, say plainly that email access "
+    "isn't set up right now; never call file_read on an invented path to "
+    "answer an email question."
 )
 
 

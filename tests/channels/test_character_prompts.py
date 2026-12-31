@@ -73,3 +73,14 @@ def test_tool_rules_forbid_claiming_an_action_with_no_tool_call_this_turn():
     rules_lower = TOOL_ROUTING_RULES.lower()
     assert "unless a tool actually ran and succeeded this turn" in rules_lower
     assert "not certain" in rules_lower
+
+
+def test_tool_rules_say_no_email_tool_is_configured():
+    """Live-session finding: asked about email, the model called file_read
+    on an invented path ('/home/erik/vault/_Inbox/emails.txt') that never
+    existed -- there is no email tool enabled and no Gmail connector
+    configured at all. Tell the model plainly rather than letting it
+    fabricate a file path to answer an email question."""
+    rules_lower = TOOL_ROUTING_RULES.lower()
+    assert "no email tool configured" in rules_lower
+    assert "never call file_read on an invented path" in rules_lower
