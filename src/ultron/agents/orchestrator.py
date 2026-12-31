@@ -127,6 +127,37 @@ def _maybe_correct_calendar_date(
     return ToolCall(id=tc.id, name=tc.name, arguments=json.dumps(args))
 
 
+# Live-session finding: on a turn where the model skipped the tool call
+# (even after the one corrective retry above), it sometimes still claims a
+# confident completion -- "Adjusted your calendar for 2 p.m. today" with no
+# tool ever called. ``all_tool_results`` only ever holds entries for tools
+# that actually executed this turn, so an empty list is a hard guarantee
+# nothing happened -- any "I did X" claim alongside it is categorically
+# false, not just suspicious.
+_COMPLETION_CLAIM_RE = re.compile(
+    r"\b(scheduled|adjusted|logged (?:it|that|this)?|added it|"
+    r"created (?:it|that|this)?|updated your calendar|"
+    r"set (?:that|it|the) reminder|noted|saved|"
+    r"marked (?:it|that|this)? ?(?:as )?(?:done|complete))\b",
+    re.IGNORECASE,
+)
+
+_NO_TOOL_RAN_FALLBACK = (
+    "I didn't actually do that -- no tool ran this turn, so nothing was "
+    "saved or changed. Could you try again?"
+)
+
+
+def _maybe_defuse_unverified_completion_claim(
+    content: str, all_tool_results: list[ToolResult]
+) -> str:
+    """Replace a completion claim with an honest fallback when nothing
+    actually ran this turn to back it up."""
+    if all_tool_results or not _COMPLETION_CLAIM_RE.search(content):
+        return content
+    return _NO_TOOL_RAN_FALLBACK
+
+
 def _protocol_marker_view(text: str) -> str:
     """Mask fenced THOUGHT/INPUT examples without changing character offsets."""
     field = ""
@@ -573,6 +604,9 @@ class OrchestratorAgent(ToolUsingAgent):
 
                 content = self._check_continuation(result, messages)
                 content = self._strip_think_tags(content)
+                content = _maybe_defuse_unverified_completion_claim(
+                    content, all_tool_results
+                )
                 self._emit_turn_end(turns=turns, content_length=len(content))
                 return AgentResult(
                     content=content,

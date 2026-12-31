@@ -15,6 +15,7 @@ from ultron.agents._stubs import AgentContext
 from ultron.agents.orchestrator import (
     _ACTION_INTENT_RE,
     _maybe_correct_calendar_date,
+    _maybe_defuse_unverified_completion_claim,
     OrchestratorAgent,
 )
 from ultron.core.events import EventBus, EventType
@@ -287,12 +288,17 @@ class TestOrchestratorAgent:
         assert engine.generate.call_count == 1
 
     def test_action_request_retry_gives_up_after_one_attempt(self):
-        """If the retry also produces no tool call, return that text rather
-        than retrying forever."""
+        """If the retry also produces no tool call, stop rather than
+        retrying forever -- and since "Logged it" is an unverified
+        completion claim with no tool ever having run, the honesty
+        backstop defuses it rather than returning it as truth."""
         engine = _make_engine_no_tools("Logged it: Buy milk tomorrow.")
         agent = OrchestratorAgent(engine, "test-model", tools=[_CalculatorStub()])
         result = agent.run("Remind me to buy milk tomorrow.")
-        assert result.content == "Logged it: Buy milk tomorrow."
+        assert result.content == (
+            "I didn't actually do that -- no tool ran this turn, so nothing "
+            "was saved or changed. Could you try again?"
+        )
         assert engine.generate.call_count == 2
 
     def test_scheduling_request_with_no_tool_call_retries(self):
@@ -762,6 +768,67 @@ class TestMaybeCorrectCalendarDate:
             result = agent.run("Remind me at noon to take a break.")
         dispatched_args = json.loads(result.tool_results[0].content)
         assert dispatched_args["start"] == "2026-12-31T12:00:00Z"
+
+
+class TestMaybeDefuseUnverifiedCompletionClaim:
+    """Live-session finding: after the one corrective retry also produces no
+    tool call, the model sometimes still claims a confident completion
+    ("Adjusted your calendar for 2 p.m. today") with nothing ever having
+    run. all_tool_results empty is a hard guarantee nothing happened."""
+
+    def test_defuses_completion_claim_when_nothing_ran(self):
+        result = _maybe_defuse_unverified_completion_claim(
+            "My bad, let's set that reminder properly. Adjusted your calendar "
+            "for 2 p.m. today: \"Stretch legs\".",
+            [],
+        )
+        assert result == (
+            "I didn't actually do that -- no tool ran this turn, so nothing "
+            "was saved or changed. Could you try again?"
+        )
+
+    def test_leaves_plain_chat_untouched_when_nothing_ran(self):
+        result = _maybe_defuse_unverified_completion_claim("Hello! How can I help?", [])
+        assert result == "Hello! How can I help?"
+
+    def test_leaves_completion_claim_untouched_when_a_tool_really_ran(self):
+        tool_results = [ToolResult(tool_name="calendar_create", content="ok", success=True)]
+        result = _maybe_defuse_unverified_completion_claim("Scheduled it for 3pm.", tool_results)
+        assert result == "Scheduled it for 3pm."
+
+    def test_leaves_lookup_style_recall_untouched(self):
+        result = _maybe_defuse_unverified_completion_claim("You have 3 events today.", [])
+        assert result == "You have 3 events today."
+
+    def test_end_to_end_defuses_hallucinated_adjustment(self):
+        """Reproduces the live failure: two toolless turns on a 'remind me'
+        input, the second claiming a completion that never happened."""
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        engine.generate.side_effect = [
+            {
+                "content": "Sure, let me adjust that.",
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+                "model": "test-model",
+                "finish_reason": "stop",
+            },
+            {
+                "content": (
+                    "My bad, let's set that reminder properly. Adjusted your "
+                    "calendar for 2 p.m. today."
+                ),
+                "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14},
+                "model": "test-model",
+                "finish_reason": "stop",
+            },
+        ]
+        agent = OrchestratorAgent(engine, "test-model", tools=[_CalendarCreateEchoStub()])
+        result = agent.run("Remind me at 2 p.m. to stretch my legs.")
+        assert result.content == (
+            "I didn't actually do that -- no tool ran this turn, so nothing "
+            "was saved or changed. Could you try again?"
+        )
+        assert result.tool_results == []
 
 
 class TestOrchestratorStructuredMode:
