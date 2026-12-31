@@ -20,6 +20,7 @@ from ultron.channels.character_prompts import (
 from ultron.channels.voice_character_store import VoiceCharacterStore
 from ultron.core.config import UltronConfig
 from ultron.core.events import EventBus
+from ultron.core.types import Role
 from ultron.system import UltronSystem
 
 # ---------------------------------------------------------------------------
@@ -331,3 +332,134 @@ def test_ultron_active_with_agent_disabled_gets_chat_persona_prompt(tmp_path):
     prompt = system.ask.call_args.kwargs["chat_persona_prompt"]
     assert prompt == CHARACTER_PROMPTS["ultron"]
     assert ULTRON_AGENT_TOOL_RULES not in prompt
+
+
+# ---------------------------------------------------------------------------
+# Session-history tool-call provenance
+# ---------------------------------------------------------------------------
+
+
+def test_assistant_reply_with_tool_results_persists_them_in_metadata(tmp_path):
+    """A turn where the agent actually called a tool must be saved with
+    that provenance, not just the flattened reply text -- otherwise a
+    later replay can't tell this turn apart from a plain, toolless one."""
+    system = _make_system(tmp_path=tmp_path)
+    mock_channel, handler, _store = _wire(system, tmp_path)
+    system.ask.return_value = {
+        "content": "Logged it: Buy milk tomorrow.",
+        "tool_results": [
+            {
+                "tool_name": "vault_log",
+                "content": "Captured in vault.",
+                "success": True,
+                "arguments": {"action": "capture", "text": "Buy milk"},
+            }
+        ],
+    }
+
+    handler(_make_channel_message(content="Remind me to buy milk tomorrow."))
+
+    session = system.session_store.get_or_create(
+        "telegram:1", channel="telegram", channel_user_id="1"
+    )
+    assistant_messages = [m for m in session.messages if m.role == "assistant"]
+    assert assistant_messages[-1].metadata.get("tool_results") == [
+        {
+            "tool_name": "vault_log",
+            "content": "Captured in vault.",
+            "success": True,
+            "arguments": {"action": "capture", "text": "Buy milk"},
+        }
+    ]
+
+
+def test_toolless_reply_persists_empty_tool_results(tmp_path):
+    """A plain conversational turn still saves cleanly, with an empty
+    tool_results list rather than missing metadata."""
+    system = _make_system(tmp_path=tmp_path)
+    mock_channel, handler, _store = _wire(system, tmp_path)
+    system.ask.return_value = {"content": "A good breakfast is oatmeal."}
+
+    handler(_make_channel_message(content="What's a good breakfast?"))
+
+    session = system.session_store.get_or_create(
+        "telegram:1", channel="telegram", channel_user_id="1"
+    )
+    assistant_messages = [m for m in session.messages if m.role == "assistant"]
+    assert assistant_messages[-1].metadata.get("tool_results") == []
+
+
+def test_prior_tool_call_turn_replays_as_faithful_tool_sequence(tmp_path):
+    """A historical turn that genuinely called a tool must be replayed as
+    the actual assistant+tool_calls / tool-result / assistant-text sequence,
+    not flattened to one plain assistant text message -- so the model sees
+    real tool-calling precedent instead of none at all."""
+    system = _make_system(tmp_path=tmp_path)
+    mock_channel, handler, _store = _wire(system, tmp_path)
+
+    session = system.session_store.get_or_create(
+        "telegram:1", channel="telegram", channel_user_id="1"
+    )
+    system.session_store.save_message(
+        session.session_id, "user", "Remind me to buy milk tomorrow.", channel="telegram"
+    )
+    system.session_store.save_message(
+        session.session_id,
+        "assistant",
+        "Logged it: Buy milk tomorrow.",
+        channel="telegram",
+        metadata={
+            "tool_results": [
+                {
+                    "tool_name": "vault_log",
+                    "content": "Captured in vault.",
+                    "success": True,
+                    "arguments": {"action": "capture", "text": "Buy milk"},
+                }
+            ]
+        },
+    )
+
+    system.ask.return_value = {"content": "ok"}
+    handler(_make_channel_message(content="What's next on my list?"))
+
+    prior_messages = system.ask.call_args.kwargs["prior_messages"]
+    assert [m.role for m in prior_messages] == [
+        Role.USER,
+        Role.ASSISTANT,
+        Role.TOOL,
+        Role.ASSISTANT,
+    ]
+    assert prior_messages[1].tool_calls[0].name == "vault_log"
+    assert prior_messages[2].content == "Captured in vault."
+    assert prior_messages[2].tool_call_id == prior_messages[1].tool_calls[0].id
+    assert prior_messages[3].content == "Logged it: Buy milk tomorrow."
+
+
+def test_prior_toolless_turn_still_replays_as_plain_text(tmp_path):
+    """Regression guard: a historical turn with no tool_results replays
+    exactly as before -- a single plain assistant text message."""
+    system = _make_system(tmp_path=tmp_path)
+    mock_channel, handler, _store = _wire(system, tmp_path)
+
+    session = system.session_store.get_or_create(
+        "telegram:1", channel="telegram", channel_user_id="1"
+    )
+    system.session_store.save_message(
+        session.session_id, "user", "What's a good breakfast?", channel="telegram"
+    )
+    system.session_store.save_message(
+        session.session_id,
+        "assistant",
+        "Oatmeal with fruit.",
+        channel="telegram",
+        metadata={"tool_results": []},
+    )
+
+    system.ask.return_value = {"content": "ok"}
+    handler(_make_channel_message(content="And lunch?"))
+
+    prior_messages = system.ask.call_args.kwargs["prior_messages"]
+    assert [m.role for m in prior_messages] == [Role.USER, Role.ASSISTANT]
+    assert prior_messages[1].content == "Oatmeal with fruit."
+    assert prior_messages[1].tool_calls is None

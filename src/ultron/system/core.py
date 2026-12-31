@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from ultron.core.config import UltronConfig
 from ultron.core.events import EventBus
-from ultron.core.types import Message, Role
+from ultron.core.types import Message, Role, ToolCall
 from ultron.engine._stubs import InferenceEngine
 from ultron.system.bundles import (
     AgentRuntime,
@@ -292,19 +293,53 @@ class UltronSystem:
                 channel_user_id=cm.sender,
             )
 
+            # Replay history faithfully: a turn where the agent genuinely
+            # called a tool must show up as an actual tool-calling exchange
+            # (assistant+tool_calls, tool result, final assistant text), not
+            # flattened to one plain text message. Otherwise every historical
+            # turn looks identical regardless of what really happened, and a
+            # long conversation accumulates false "the assistant never calls
+            # tools here" precedent -- the mechanism behind a hallucinated
+            # completion claim reinforcing itself turn after turn.
             prior_msgs: List[Message] = []
             for sm in session.messages:
                 try:
                     role = Role(sm.role)
                 except ValueError:
                     role = Role.USER
-                prior_msgs.append(Message(role=role, content=sm.content))
+
+                tool_results = (sm.metadata or {}).get("tool_results") or []
+                if role == Role.ASSISTANT and tool_results:
+                    tool_calls = [
+                        ToolCall(
+                            id=f"hist_{i}",
+                            name=tr.get("tool_name", ""),
+                            arguments=json.dumps(tr.get("arguments", {})),
+                        )
+                        for i, tr in enumerate(tool_results)
+                    ]
+                    prior_msgs.append(
+                        Message(role=Role.ASSISTANT, content="", tool_calls=tool_calls)
+                    )
+                    for tc, tr in zip(tool_calls, tool_results):
+                        prior_msgs.append(
+                            Message(
+                                role=Role.TOOL,
+                                content=tr.get("content", ""),
+                                tool_call_id=tc.id,
+                                name=tc.name,
+                            )
+                        )
+                    prior_msgs.append(Message(role=Role.ASSISTANT, content=sm.content))
+                else:
+                    prior_msgs.append(Message(role=role, content=sm.content))
 
             active_character = _system.voice_character_store.get(
                 cm.channel, cm.conversation_id
             )
 
             reply = ""
+            result: Optional[Dict[str, Any]] = None
             try:
                 if active_character in FLAVOR_ONLY_CHARACTERS:
                     # rocky/yoda have no tool access at all -- always plain
@@ -387,6 +422,8 @@ class UltronSystem:
                 logger.exception("Channel message handler error")
                 reply = "Sorry, I encountered an error processing your message."
 
+            tool_results = (result or {}).get("tool_results", [])
+
             try:
                 _system.session_store.save_message(
                     session.session_id,
@@ -399,6 +436,7 @@ class UltronSystem:
                     "assistant",
                     reply,
                     channel=cm.channel,
+                    metadata={"tool_results": tool_results},
                 )
             except Exception:
                 logger.debug("Session save error", exc_info=True)
